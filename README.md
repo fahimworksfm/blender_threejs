@@ -24,6 +24,18 @@ Static site (Vite + Three.js) that runs free on GitHub Pages. The scenes are mod
 
 The Starbucks lot comes out a bit sparse (84 stalls) because only some of its aisles are mapped. To make the stalls exact, map them on [openstreetmap.org](https://www.openstreetmap.org) and re-run the pipeline below.
 
+## On your phone
+
+The Spot is built phone-first and installs like a real app (it's a PWA):
+
+- **iPhone (Safari):** tap Share, then **Add to Home Screen**. The welcome screen shows this tip.
+- **Android (Chrome):** tap **Install** at the top of the screen, or use the menu's **Install app**. Long-press the icon to jump straight to *Big Lot* or *Starbucks Lot*.
+- Opens full-screen with no browser bar and fits around the notch and home bar.
+- **Works with no signal:** the app, both lots and the 3D models are stored on the phone after the first visit. Tonight's claims still need a connection.
+- One finger drags the map, two fingers zoom and twist. Taps don't have to hit a stall exactly; the nearest one is picked.
+- "Who's out tonight" is a bottom sheet: swipe it up for the full list.
+- When a new version is deployed, the app shows *New version ready · tap to update*.
+
 ## How it works
 
 ```
@@ -40,6 +52,7 @@ NYC Open Data + OpenStreetMap
 - `src/main.js`: the UI: lot tabs, parking form, crew list.
 - `src/store.js`: tonight's claims, using Firebase (shared) or localStorage (local mode). A "night" runs until 6 AM New York time, then the lot empties.
 - `src/spots.js`: the two lots. Add a third here.
+- `src/pwa.js`, `sw-template.js`, `public/manifest.webmanifest`: install and offline support. `vite.config.js` turns the template into `sw.js` at build time with the list of files to cache.
 
 ## Run it locally
 

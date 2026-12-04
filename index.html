@@ -2,10 +2,21 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>The Spot · Queens</title>
     <meta name="description" content="Pick tonight's lot, pick your stall. A real 3D model of our two Queens parking lots." />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23111'/><text x='16' y='23' font-size='19' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23ffc93c'>P</text></svg>" />
+    <meta name="theme-color" content="#0a0d1c" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png" />
+    <!-- iOS home-screen app -->
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="The Spot" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="format-detection" content="telephone=no" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -14,26 +25,40 @@
     <header class="top">
       <div class="brand">
         <span class="logo">P</span>
-        <div>
+        <div class="brand-text">
           <h1>The Spot</h1>
           <p id="night-label">Tonight</p>
         </div>
       </div>
       <nav class="lots" id="lot-tabs" aria-label="Choose a lot"></nav>
       <div class="tools">
-        <button id="btn-sky" class="chip" title="Preview the lot at night">Preview night</button>
-        <button id="btn-overview" class="chip" title="Zoom out to the whole lot">Whole lot</button>
-        <span id="mode" class="chip chip-static"></span>
+        <button id="btn-install" class="chip" hidden aria-label="Install app">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" /></svg>
+          <span>Install</span>
+        </button>
+        <button id="btn-sky" class="chip" aria-label="Preview night" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" /></svg>
+          <span>Preview night</span>
+        </button>
+        <button id="btn-overview" class="chip" aria-label="Show the whole lot">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+          <span>Whole lot</span>
+        </button>
+        <span id="mode" class="chip chip-static" role="status"></span>
       </div>
     </header>
 
-    <aside class="panel" id="tonight">
-      <h2>Who's out tonight</h2>
-      <p class="verdict" id="verdict"></p>
-      <ul id="crew"></ul>
-    </aside>
-
-    <section class="me" id="me"></section>
+    <!-- desktop: two floating cards · phone: one bottom sheet you can swipe up -->
+    <section class="sheet" id="sheet" data-state="peek">
+      <button class="grip" id="grip" aria-label="Show who's out tonight" aria-expanded="false"><span></span></button>
+      <section class="me" id="me"></section>
+      <aside class="panel" id="tonight">
+        <h2>Who's out tonight <span class="badge" id="crew-count"></span></h2>
+        <p class="verdict" id="verdict"></p>
+        <ul id="crew"></ul>
+        <p class="credit-in" id="credit-in"></p>
+      </aside>
+    </section>
 
     <!-- first visit / "where are we going?" -->
     <div class="overlay" id="welcome" hidden>
@@ -41,16 +66,21 @@
         <h2>Where are we hanging tonight?</h2>
         <p>Pick a lot, then tap an empty stall to park your car there for the night.</p>
         <div class="choices" id="choices"></div>
+        <p class="ios-hint" id="ios-hint" hidden>
+          Tip: tap <svg viewBox="0 0 24 24" aria-label="Share"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M6 11H5v9h14v-9h-1" /></svg> then
+          <b>Add to Home Screen</b> to get The Spot as an app.
+        </p>
       </div>
     </div>
 
-    <!-- park dialog -->
+    <!-- park dialog (bottom sheet on phones) -->
     <dialog id="park">
       <form method="dialog" id="park-form">
+        <div class="dlg-grip" aria-hidden="true"></div>
         <h2 id="park-title">Park here</h2>
         <p class="sub" id="park-sub"></p>
         <label>Your name
-          <input name="name" maxlength="24" required autocomplete="nickname" placeholder="What the crew calls you" />
+          <input name="name" maxlength="24" required autocomplete="nickname" autocapitalize="words" enterkeyhint="done" placeholder="What the crew calls you" />
         </label>
         <fieldset>
           <legend>Ride</legend>
@@ -65,7 +95,7 @@
           <select name="eta" id="eta"></select>
         </label>
         <label>Note <small>(optional)</small>
-          <input name="note" maxlength="60" placeholder="bringing the speaker" />
+          <input name="note" maxlength="60" enterkeyhint="done" placeholder="bringing the speaker" />
         </label>
         <p class="error" id="park-error" hidden></p>
         <menu>
@@ -76,8 +106,8 @@
     </dialog>
 
     <footer class="credit" id="credit"></footer>
-    <div class="toast" id="toast" hidden></div>
-    <div class="loading" id="loading">Loading the lot…</div>
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <div class="loading" id="loading"><span class="spinner"></span>Loading the lot…</div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

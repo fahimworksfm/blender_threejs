@@ -23,7 +23,9 @@ export class World {
   constructor(container) {
     this.container = container;
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true }));
-    r.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.touch = matchMedia('(pointer: coarse)').matches;
+    // phones: cap the pixel ratio, it's the biggest GPU/battery cost
+    r.setPixelRatio(Math.min(devicePixelRatio, this.touch ? 1.75 : 2));
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.0;
     container.appendChild(r.domElement);
@@ -43,6 +45,9 @@ export class World {
     c.minDistance = 6;
     c.maxDistance = 380;
     c.screenSpacePanning = false;
+    // map-style touch: one finger drags the map, two fingers pinch-zoom and twist
+    c.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
+    c.addEventListener('change', () => this.wake());
 
     // lighting: hemisphere for the sky, a sun/moon, and a soft overhead "lot lights" key at night
     this.hemi = new THREE.HemisphereLight(0xbfd7ff, 0x2a2622, 1);
@@ -63,6 +68,8 @@ export class World {
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.downAt = null;
+    this.activeUntil = 0;
+    this.lastRender = 0;
     r.domElement.addEventListener('pointermove', (e) => this.onMove(e));
     r.domElement.addEventListener('pointerdown', (e) => (this.downAt = [e.clientX, e.clientY]));
     r.domElement.addEventListener('pointerup', (e) => this.onUp(e));
@@ -75,6 +82,7 @@ export class World {
   on(name, fn) { this.callbacks[name] = fn; }
 
   resize() {
+    this.wake?.();
     const w = this.container.clientWidth, h = this.container.clientHeight;
     this.renderer.setSize(w, h);
     this.labels.setSize(w, h);
@@ -231,6 +239,7 @@ export class World {
   // ------------------------------------------------------------------ claims
   setClaims(claims, myId) {
     if (!this.data) return;
+    this.wake();
     this.claims = claims;
     this.myId = myId;
     const here = Object.entries(claims).filter(([, c]) => c.lot === this.data.id);
@@ -330,7 +339,13 @@ export class World {
     this.flyTo(V(cx, cy), V(cx + ext * 0.9, cy - ext * 1.5, ext * 1.35), ms);
   }
 
+  /** keep rendering at full rate for a moment (after input, data or time changes) */
+  wake(ms = 1500) {
+    this.activeUntil = Math.max(this.activeUntil, performance.now() + ms);
+  }
+
   flyTo(target, pos, ms) {
+    this.wake(ms + 500);
     this.flight = { t0: performance.now(), ms, fromT: this.controls.target.clone(), toT: target, fromP: this.camera.position.clone(), toP: pos };
   }
 
@@ -341,11 +356,23 @@ export class World {
     this.pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hit = this.raycaster.intersectObject(this.stallMesh)[0];
-    return hit ? hit.instanceId : -1;
+    if (hit) return hit.instanceId;
+    if (e.pointerType === 'mouse') return -1;
+    // fingers are fat and stalls are small from far away: take the nearest stall to the tap
+    const g = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.09), g)) return -1;
+    const reach = THREE.MathUtils.clamp(this.camera.position.distanceTo(this.controls.target) * 0.035, 2.5, 8);
+    let best = -1, bestD = reach;
+    this.data.stalls.forEach((s, i) => {
+      const d = Math.hypot(s.c[0] - g.x, s.c[1] + g.z);
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    return best;
   }
 
   onMove(e) {
-    if (e.buttons) return;
+    this.wake();
+    if (e.buttons || e.pointerType !== 'mouse') return;
     const i = this.pick(e);
     if (i !== this.hoverIdx) {
       this.hoverIdx = i;
@@ -382,6 +409,7 @@ export class World {
   }
 
   applyTime() {
+    this.wake();
     const o = this.data?.origin || { lat: 40.756, lon: -73.9 };
     const { alt, az } = sunPosition(this.time, o.lat, o.lon);
     const n = nightFactor(alt);
@@ -406,6 +434,11 @@ export class World {
   }
 
   frame() {
+    const now = performance.now();
+    this.controls.update(); // keeps damping going; fires 'change' -> wake()
+    // idle: nothing moving, so drop to ~12 fps (just the pin pulse) to save battery
+    if (!this.flight && now > this.activeUntil && now - this.lastRender < 80) return;
+    this.lastRender = now;
     if (this.flight) {
       const f = this.flight;
       let t = Math.min(1, (performance.now() - f.t0) / f.ms);
@@ -414,8 +447,8 @@ export class World {
       this.camera.position.lerpVectors(f.fromP, f.toP, t);
       if (t >= 1) this.flight = null;
     }
-    if (this.pinRing) this.pinRing.material.opacity = 0.55 + 0.35 * Math.sin(performance.now() / 400);
-    this.controls.update();
+    if (this.pinRing) this.pinRing.material.opacity = 0.55 + 0.35 * Math.sin(now / 400);
+    if (this.flight) this.controls.update();
     const dist = this.camera.position.distanceTo(this.controls.target);
     this.scene.fog.near = dist + 60;
     this.scene.fog.far = dist * 2.2 + 260;

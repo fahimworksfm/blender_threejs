@@ -1,0 +1,29 @@
+{
+  "id": "./",
+  "name": "The Spot · Queens",
+  "short_name": "The Spot",
+  "description": "Pick tonight's lot, pick your stall. A real 3D model of our two Queens parking lots.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#0a0d1c",
+  "theme_color": "#0a0d1c",
+  "categories": ["social", "lifestyle", "navigation"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Big Lot", "short_name": "Big Lot", "description": "Jackson Heights Shopping Center", "url": "./#big", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Starbucks Lot", "short_name": "Starbucks", "description": "Tower Square Shopping Center", "url": "./#starbucks", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ],
+  "screenshots": [
+    { "src": "screenshots/phone.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "The Big Lot at night with the crew parked" },
+    { "src": "screenshots/wide.png", "sizes": "1600x1000", "type": "image/png", "form_factor": "wide", "label": "Pick tonight's lot and your stall" }
+  ]
+}

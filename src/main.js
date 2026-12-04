@@ -2,6 +2,7 @@ import { World } from './world.js';
 import { SPOTS } from './spots.js';
 import { createStore, deviceId, nightKey } from './store.js';
 import { TIME_ZONE } from './config.js';
+import { setupPwa } from './pwa.js';
 
 const BASE = import.meta.env.BASE_URL;
 const $ = (id) => document.getElementById(id);
@@ -31,15 +32,28 @@ init();
 async function init() {
   renderTabs();
   renderChoices();
-  const sky = () => world.setTime(previewNight ? tonightAt(23) : liveTime());
+  const sky = () => {
+    world.setTime(previewNight ? tonightAt(23) : liveTime());
+    $('night-label').textContent = nightLabel();
+  };
   setInterval(sky, 60e3);
+  // coming back to the app (phone unlocked, tab switched): catch the sky up right away
+  document.addEventListener('visibilitychange', () => !document.hidden && sky());
   $('btn-sky').onclick = () => {
     previewNight = !previewNight;
-    $('btn-sky').textContent = previewNight ? 'Live sky' : 'Preview night';
+    const b = $('btn-sky');
+    b.setAttribute('aria-pressed', previewNight);
+    b.setAttribute('aria-label', previewNight ? 'Back to the live sky' : 'Preview night');
+    b.querySelector('span').textContent = previewNight ? 'Live sky' : 'Preview night';
     sky();
   };
-  $('btn-overview').onclick = () => world.overview();
+  $('btn-overview').onclick = () => {
+    setSheet('peek');
+    world.overview();
+  };
   $('night-label').textContent = nightLabel();
+  setupSheet();
+  setupPwa({ toast, installButton: $('btn-install'), iosHint: $('ios-hint') });
 
   store.onStatus((s) => {
     const m = $('mode');
@@ -87,6 +101,7 @@ async function showSpot(id, focus) {
   world.setTime(previewNight ? tonightAt(23) : liveTime());
   $('loading').hidden = true;
   $('credit').textContent = `${current.place} · ${current.address} · ${current.stalls.length} stalls · ${current.attribution}`;
+  $('credit-in').textContent = `${current.place}, ${current.address} · ${current.attribution}`;
   renderTabs();
   if (focus) setTimeout(() => world.focusStall(focus), 1450);
 }
@@ -112,12 +127,44 @@ function tonightAt(hour) {
   const nyHour = +guess.toLocaleString('en-US', { timeZone: TIME_ZONE, hour: 'numeric', hour12: false });
   return new Date(guess.getTime() - ((nyHour - hour + 24) % 24) * 3600e3);
 }
-function toast(msg) {
+function toast(msg, { onClick, ms = 2600 } = {}) {
   const t = $('toast');
   t.textContent = msg;
   t.hidden = false;
+  t.classList.toggle('clickable', !!onClick);
+  t.onclick = onClick ? () => ((t.hidden = true), onClick()) : null;
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => (t.hidden = true), 2600);
+  toast.t = setTimeout(() => (t.hidden = true), ms);
+}
+const buzz = (p) => navigator.vibrate?.(p);
+
+// ------------------------------------------------------------------ bottom sheet (phones)
+const isPhone = () => matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)').matches;
+function setSheet(state) {
+  const sh = $('sheet');
+  sh.dataset.state = state;
+  $('grip').setAttribute('aria-expanded', state === 'open');
+}
+function setupSheet() {
+  const sh = $('sheet');
+  $('grip').onclick = () => setSheet(sh.dataset.state === 'open' ? 'peek' : 'open');
+  $('tonight').querySelector('h2').onclick = () => isPhone() && setSheet(sh.dataset.state === 'open' ? 'peek' : 'open');
+  // swipe up / down on the sheet (but let the crew list scroll)
+  let y0 = null, dy = 0;
+  sh.addEventListener('touchstart', (e) => {
+    if (e.target.closest('#crew') && sh.dataset.state === 'open' && $('crew').scrollTop > 0) return;
+    y0 = e.touches[0].clientY; dy = 0;
+  }, { passive: true });
+  sh.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (sh.dataset.state === 'open' ? dy > 0 : dy < 0) sh.style.transform = `translateY(${sh.dataset.state === 'open' ? dy : Math.max(dy, -40) * 0.5}px)`;
+  }, { passive: true });
+  sh.addEventListener('touchend', () => {
+    sh.style.transform = '';
+    if (y0 !== null && Math.abs(dy) > 40) setSheet(dy < 0 ? 'open' : 'peek');
+    y0 = null;
+  });
 }
 
 // ------------------------------------------------------------------ render
@@ -159,6 +206,7 @@ function verdict() {
 
 function renderCrew() {
   $('verdict').textContent = verdict();
+  $('crew-count').textContent = Object.keys(claims).length || '';
   const ul = $('crew');
   const list = Object.entries(claims).sort((a, b) => (a[1].lot + a[1].stall).localeCompare(b[1].lot + b[1].stall));
   if (!list.length) {
@@ -174,7 +222,10 @@ function renderCrew() {
       txt.append(el('b', null, c.name + (who === me ? ' (you)' : '')), el('span', null, `${spotName(c.lot)} · stall ${stallNo(c.stall)} · ${c.eta === 'here' ? 'here now' : c.eta}`));
       if (c.note) txt.append(el('i', null, c.note));
       li.append(dot, txt);
-      li.onclick = () => (c.lot === current?.id ? world.focusStall(c.stall) : showSpot(c.lot, c.stall));
+      li.onclick = () => {
+        setSheet('peek');
+        c.lot === current?.id ? world.focusStall(c.stall) : showSpot(c.lot, c.stall);
+      };
       return li;
     }),
   );
@@ -282,6 +333,7 @@ $('park').addEventListener('close', async () => {
   localStorage.setItem('spot-profile', JSON.stringify({ name: rec.name, car: rec.car, color: rec.color }));
   try {
     await store.claim(me, rec);
+    buzz(30);
     toast(`Parked at stall ${stallNo(stall.id)}`);
     world.focusStall(stall.id);
   } catch (e) {
