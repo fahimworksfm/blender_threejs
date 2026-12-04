@@ -1,0 +1,22 @@
+{
+  "rules": {
+    "nights": {
+      "$night": {
+        ".read": "$night.matches(/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/)",
+        "$device": {
+          ".write": "$device.matches(/^[a-z0-9]{8,32}$/)",
+          ".validate": "newData.hasChildren(['lot', 'stall', 'name', 'ts'])",
+          "lot": { ".validate": "newData.val() === 'big' || newData.val() === 'starbucks'" },
+          "stall": { ".validate": "newData.isString() && newData.val().length <= 20" },
+          "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 24" },
+          "car": { ".validate": "newData.val() === 'sedan' || newData.val() === 'suv'" },
+          "color": { ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-f]{6}$/)" },
+          "eta": { ".validate": "newData.isString() && newData.val().length <= 12" },
+          "note": { ".validate": "newData.isString() && newData.val().length <= 60" },
+          "ts": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}

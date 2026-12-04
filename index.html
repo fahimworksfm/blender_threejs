@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>The Spot · Queens</title>
+    <meta name="description" content="Pick tonight's lot, pick your stall. A real 3D model of our two Queens parking lots." />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23111'/><text x='16' y='23' font-size='19' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23ffc93c'>P</text></svg>" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="world"></div>
+
+    <header class="top">
+      <div class="brand">
+        <span class="logo">P</span>
+        <div>
+          <h1>The Spot</h1>
+          <p id="night-label">Tonight</p>
+        </div>
+      </div>
+      <nav class="lots" id="lot-tabs" aria-label="Choose a lot"></nav>
+      <div class="tools">
+        <button id="btn-sky" class="chip" title="Preview the lot at night">Preview night</button>
+        <button id="btn-overview" class="chip" title="Zoom out to the whole lot">Whole lot</button>
+        <span id="mode" class="chip chip-static"></span>
+      </div>
+    </header>
+
+    <aside class="panel" id="tonight">
+      <h2>Who's out tonight</h2>
+      <p class="verdict" id="verdict"></p>
+      <ul id="crew"></ul>
+    </aside>
+
+    <section class="me" id="me"></section>
+
+    <!-- first visit / "where are we going?" -->
+    <div class="overlay" id="welcome" hidden>
+      <div class="welcome">
+        <h2>Where are we hanging tonight?</h2>
+        <p>Pick a lot, then tap an empty stall to park your car there for the night.</p>
+        <div class="choices" id="choices"></div>
+      </div>
+    </div>
+
+    <!-- park dialog -->
+    <dialog id="park">
+      <form method="dialog" id="park-form">
+        <h2 id="park-title">Park here</h2>
+        <p class="sub" id="park-sub"></p>
+        <label>Your name
+          <input name="name" maxlength="24" required autocomplete="nickname" placeholder="What the crew calls you" />
+        </label>
+        <fieldset>
+          <legend>Ride</legend>
+          <label class="seg"><input type="radio" name="car" value="sedan" checked /><span>Sedan</span></label>
+          <label class="seg"><input type="radio" name="car" value="suv" /><span>SUV</span></label>
+        </fieldset>
+        <fieldset>
+          <legend>Color</legend>
+          <div class="swatches" id="swatches"></div>
+        </fieldset>
+        <label>Getting there
+          <select name="eta" id="eta"></select>
+        </label>
+        <label>Note <small>(optional)</small>
+          <input name="note" maxlength="60" placeholder="bringing the speaker" />
+        </label>
+        <p class="error" id="park-error" hidden></p>
+        <menu>
+          <button value="cancel" formnovalidate class="ghost">Cancel</button>
+          <button value="ok" class="primary" id="park-ok">Park here</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <footer class="credit" id="credit"></footer>
+    <div class="toast" id="toast" hidden></div>
+    <div class="loading" id="loading">Loading the lot…</div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
