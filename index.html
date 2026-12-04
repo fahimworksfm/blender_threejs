@@ -29,6 +29,7 @@
           <h1>The Spot</h1>
           <p id="night-label">Tonight</p>
         </div>
+        <span id="weather" class="wx" hidden></span>
       </div>
       <nav class="lots" id="lot-tabs" aria-label="Choose a lot"></nav>
       <div class="tools">
@@ -44,6 +45,14 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
           <span>Whole lot</span>
         </button>
+        <button id="btn-street" class="chip" aria-label="Street view" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4.5" r="2" /><path d="M12 8v6m0 0-3 7m3-7 3 7M8 11l4-3 4 3" /></svg>
+          <span>Street view</span>
+        </button>
+        <button id="btn-menu" class="chip" aria-label="Crew, past nights and settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          <span>Crew</span>
+        </button>
         <span id="mode" class="chip chip-static" role="status"></span>
       </div>
     </header>
@@ -51,6 +60,7 @@
     <!-- desktop: two floating cards · phone: one bottom sheet you can swipe up -->
     <section class="sheet" id="sheet" data-state="peek">
       <button class="grip" id="grip" aria-label="Show who's out tonight" aria-expanded="false"><span></span></button>
+      <div class="hero" id="hero" role="button" tabindex="0"><strong id="hero-n">0</strong><span id="hero-t">out tonight</span></div>
       <section class="me" id="me"></section>
       <aside class="panel" id="tonight">
         <h2>Who's out tonight <span class="badge" id="crew-count"></span></h2>
@@ -84,13 +94,15 @@
         </label>
         <fieldset>
           <legend>Ride</legend>
-          <label class="seg"><input type="radio" name="car" value="sedan" checked /><span>Sedan</span></label>
-          <label class="seg"><input type="radio" name="car" value="suv" /><span>SUV</span></label>
+          <div class="rides" id="rides"></div>
         </fieldset>
         <fieldset>
           <legend>Color</legend>
           <div class="swatches" id="swatches"></div>
         </fieldset>
+        <label>Plate <small>(optional, up to 8)</small>
+          <input name="plate" maxlength="8" autocapitalize="characters" autocomplete="off" enterkeyhint="done" placeholder="your initials by default" />
+        </label>
         <label>Getting there
           <select name="eta" id="eta"></select>
         </label>
@@ -104,6 +116,66 @@
         </menu>
       </form>
     </dialog>
+
+    <!-- small action sheets: someone's car, a store, a note -->
+    <dialog id="panel" class="panel-dlg">
+      <form method="dialog">
+        <div class="dlg-grip" aria-hidden="true"></div>
+        <button class="x" value="close" aria-label="Close">×</button>
+        <h2 id="panel-title"></h2>
+        <p class="sub" id="panel-sub"></p>
+        <div id="panel-body"></div>
+      </form>
+    </dialog>
+
+    <!-- crew, tonight's extras, past nights, settings -->
+    <dialog id="menu" class="menu-dlg">
+      <form method="dialog">
+        <div class="dlg-grip" aria-hidden="true"></div>
+        <button class="x" value="close" aria-label="Close">×</button>
+        <section>
+          <h2>Your crew</h2>
+          <p class="sub">Only people with your invite link see your crew's cars. Code: <b id="crew-code" class="code"></b></p>
+          <div class="row">
+            <button type="button" class="primary" id="btn-invite">Share invite link</button>
+          </div>
+          <div class="row join">
+            <input id="join-code" maxlength="16" placeholder="join another crew: code" autocomplete="off" autocapitalize="none" />
+            <button type="button" class="chip" id="btn-join">Join</button>
+          </div>
+        </section>
+        <section>
+          <h2>Tonight</h2>
+          <div class="grid">
+            <button type="button" class="tile" id="btn-replay"><b>Replay tonight</b><span>who showed up when</span></button>
+            <button type="button" class="tile" id="btn-photo"><b>Photo mode</b><span>save tonight's lineup</span></button>
+            <button type="button" class="tile" id="btn-note"><b>Drop a note</b><span>"food truck here" for an hour</span></button>
+          </div>
+          <p class="hint">Tap a store's sign to start a food run. Tap a friend's car to honk or flash their lights.</p>
+        </section>
+        <section>
+          <h2>Past nights</h2>
+          <ul id="history" class="history"></ul>
+        </section>
+        <section>
+          <h2>Settings</h2>
+          <div class="switch-row"><span>Sound <small>city hum, rain, planes, honks</small></span><button type="button" role="switch" class="switch" id="sw-sound" aria-checked="false"></button></div>
+          <div class="switch-row"><span>Alerts <small>when someone parks, arrives or honks at you</small></span><button type="button" role="switch" class="switch" id="sw-alerts" aria-checked="false"></button></div>
+          <div class="switch-row"><span>Auto check-in <small>uses your location while you're on the way, never stored</small></span><button type="button" role="switch" class="switch" id="sw-geo" aria-checked="true"></button></div>
+        </section>
+      </form>
+    </dialog>
+
+    <div class="replay" id="replay" hidden>
+      <span id="replay-time"></span>
+      <input type="range" id="replay-range" aria-label="Time tonight" />
+      <button type="button" class="chip" id="replay-close">Back to live</button>
+    </div>
+    <div class="photo-bar" id="photo-bar" hidden>
+      <button type="button" class="primary" id="photo-save">Save photo</button>
+      <button type="button" class="chip" id="photo-share">Share</button>
+      <button type="button" class="chip" id="photo-done">Done</button>
+    </div>
 
     <footer class="credit" id="credit"></footer>
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

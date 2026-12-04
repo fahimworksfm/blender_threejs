@@ -147,7 +147,7 @@ async function buildSpot(spot) {
     if (Math.abs(p[0]) > RADIUS || Math.abs(p[1]) > RADIUS) continue;
     if (t.highway === 'street_lamp') lamps.push({ p, src: 'osm' });
     const name = t.name || t.brand;
-    if (name && (t.shop || t.amenity || t.leisure)) pois.push({ p, name, kind: t.shop || t.amenity || t.leisure });
+    if (name && (t.shop || t.amenity || t.leisure)) pois.push({ p, name, kind: t.shop || t.amenity || t.leisure, hours: t.opening_hours || null });
   }
   // POI nodes sitting inside a building name that building (if unnamed)
   for (const poi of pois) {
@@ -333,7 +333,9 @@ const toMerc = (lon, lat) => [EARTH * (lon * Math.PI) / 180, EARTH * Math.log(Ma
 const fromMerc = (x, y) => [((x / EARTH) * 180) / Math.PI, ((2 * Math.atan(Math.exp(y / EARTH)) - Math.PI / 2) * 180) / Math.PI];
 
 async function fetchImagery(id, lat0, lon0, P) {
-  const metaPath = `public/textures/${id}.json`;
+  // raw photos live in imagery/ (not committed); blender/build_scene.py paints the parked
+  // cars out and writes the copies the app uses to public/textures/
+  const metaPath = `imagery/${id}.json`;
   if (!process.env.REFRESH_IMAGERY) {
     try {
       const cached = JSON.parse(await readFile(metaPath, 'utf8'));
@@ -346,16 +348,16 @@ async function fetchImagery(id, lat0, lon0, P) {
   // NYC's spring 2024 leaf-off flight (6-inch source). Bump the year when a newer NYC flight is published.
   const year = '2024';
   const base = `https://orthos.its.ny.gov/arcgis/rest/services/wms/${year}/MapServer`;
-  const sizes = { '4k': 4096, '2k': 2048 };
+  const sizes = { '4k': 4096 }; // the 2k phone copy is made from this by the Blender step
   let extent;
-  await mkdir('public/textures', { recursive: true });
+  await mkdir('imagery', { recursive: true });
   for (const [tag, px] of Object.entries(sizes)) {
     const q = new URLSearchParams({ bbox: [x0, y0, x1, y1].join(','), bboxSR: 3857, imageSR: 3857, size: `${px},${px}`, format: 'jpg', compressionQuality: tag === '4k' ? 82 : 85, f: 'json' });
     const meta = await getJSON(`${base}/export?${q}`);
     if (!meta.href) throw new Error('imagery export failed: ' + JSON.stringify(meta).slice(0, 200));
     const img = await fetch(meta.href.replace(/^http:/, 'https:'));
     if (!img.ok) throw new Error(`imagery download ${img.status}`);
-    await writeFile(`public/textures/${id}-${tag}.jpg`, Buffer.from(await img.arrayBuffer()));
+    await writeFile(`imagery/${id}-${tag}.jpg`, Buffer.from(await img.arrayBuffer()));
     if (meta.width !== px || meta.height !== px) console.warn(`  ${tag}: server returned ${meta.width}x${meta.height}`);
     extent = meta.extent; // same for both sizes
   }

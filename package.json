@@ -10,6 +10,7 @@
     "fetch-data": "node scripts/fetch-data.mjs"
   },
   "dependencies": {
+    "@fontsource/barlow-condensed": "^5.3.0",
     "three": "^0.181.0"
   },
   "devDependencies": {

@@ -193,6 +193,121 @@ def export(path):
     print("wrote", os.path.relpath(path, ROOT), f"{os.path.getsize(path) / 1024:.0f} KB")
 
 
+# ---------------------------------------------------------------- aerial photo clean-up
+def clean_aerial(d):
+    """Paint the cars that were parked when the photo was flown out of the lot's stalls.
+
+    Each stall is refilled with asphalt sampled from the aisle in front of it (its colour and
+    grain), feathered into the surroundings so the painted stall lines stay. Writes the 4k
+    desktop copy and a 2k phone copy to public/textures/.
+    """
+    import numpy as np
+    I = d["imagery"]
+    src = os.path.join(ROOT, "imagery", f"{d['id']}-4k.jpg")
+    if not os.path.exists(src):
+        print("  no raw photo in imagery/, run npm run fetch-data first")
+        return
+    img = bpy.data.images.load(src)
+    W, H = img.size
+    px = np.empty(W * H * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    px = px.reshape(H, W, 4)  # row 0 = south edge (Blender images start bottom-left)
+    mx = W / (I["x1"] - I["x0"])
+    my = H / (I["y1"] - I["y0"])
+
+    def box(a, r):
+        """box blur of radius r (pixels) along both axes, via cumulative sums"""
+        for ax in (0, 1):
+            a = np.moveaxis(a, ax, 0)
+            c = np.cumsum(np.pad(a, [(r + 1, r)] + [(0, 0)] * (a.ndim - 1), mode="edge"), axis=0)
+            a = np.moveaxis((c[2 * r + 1:] - c[:-2 * r - 1]) / (2 * r + 1), 0, ax)
+        return a
+
+    def blur(a, r):  # three box passes ~ gaussian
+        for _ in range(3):
+            a = box(a, max(1, r // 2))
+        return a
+
+    # work on the lot's bounding box (plus a margin) only
+    poly = d["lot"]["poly"]
+    xs = [p[0] for p in poly]; ys = [p[1] for p in poly]
+    i0 = max(0, int((min(xs) - 12 - I["x0"]) * mx)); i1 = min(W, int((max(xs) + 12 - I["x0"]) * mx))
+    j0 = max(0, int((min(ys) - 12 - I["y0"]) * my)); j1 = min(H, int((max(ys) + 12 - I["y0"]) * my))
+    img = px[j0:j1, i0:i1, :3].astype(np.float32)
+    h, w = img.shape[:2]
+    # inside the lot polygon (even-odd rule), grown ~0.8 m so cars on the edge are caught
+    jj, ii = np.mgrid[0:h, 0:w]
+    X = I["x0"] + (ii + i0 + 0.5) / mx
+    Y = I["y0"] + (jj + j0 + 0.5) / my
+    inside = np.zeros((h, w), bool)
+    for k in range(len(poly)):
+        (xa, ya), (xb, yb) = poly[k], poly[(k + 1) % len(poly)]
+        if ya == yb:
+            continue
+        hit = ((ya > Y) != (yb > Y)) & (X < xa + (Y - ya) * (xb - xa) / (yb - ya))
+        inside ^= hit
+    lot_only = inside.copy()
+    inside = box(inside.astype(np.float32), 7) > 0
+
+    lum = img.mean(axis=2)
+    sat = img.max(axis=2) - img.min(axis=2)
+    # the asphalt's own brightness, estimated twice (second time ignoring the first guess at cars)
+    bg = blur(lum, 40)
+    for _ in range(2):
+        odd = (np.abs(lum - bg) > 0.075) | (sat > 0.11)
+        keep = (~odd).astype(np.float32)
+        bg = blur(lum * keep, 40) / np.maximum(blur(keep, 40), 1e-3)
+    odd = ((np.abs(lum - bg) > 0.075) | (sat > 0.11)) & inside
+    # drop thin things (painted lines, cracks): an opening with a 5 px (~0.6 m) square
+    core = box(odd.astype(np.float32), 2) > 0.999
+    car = box(core.astype(np.float32), 6) > 0  # grow back past the edges, shadows included
+    # but leave building shadows alone: big areas that are dark almost everywhere
+    dark = (lum < bg - 0.075).astype(np.float32)
+    mean = box(lum, 16)
+    smooth = (box(lum * lum, 16) - mean * mean) < 0.0025  # shadows are flat; rows of cars are busy
+    big_shadow = box((box(dark, 16) > 0.8) & smooth, 8) > 0
+    # and rooftops the lot outline brushes against: big areas that are bright almost everywhere
+    bright = (lum > bg + 0.12).astype(np.float32)
+    big_roof = box(box(bright, 16) > 0.7, 10) > 0
+    car &= inside & ~big_shadow & ~big_roof
+    # fill only from the lot's own asphalt (never from rooftops or sidewalks next to it)
+    known = (~car & lot_only).astype(np.float32)
+
+    # fill: normalised blur from the surrounding asphalt, finest scale that has support
+    fill = np.zeros_like(img)
+    have = np.zeros((h, w), bool)
+    for r in (8, 18, 40, 90):
+        wsum = blur(known, r)
+        est = blur(img * known[..., None], r) / np.maximum(wsum, 1e-4)[..., None]
+        ok = (wsum > 0.25) & ~have
+        fill[ok] = est[ok]
+        have |= ok
+    fill[~have] = img[~have]  # nowhere to borrow from: leave the photo as it was
+    # grain: real asphalt texture (pixel minus its local mean), copied from random clean spots
+    rng = np.random.default_rng(7)
+    resid = img - blur(img, 3)
+    pool = resid[(known > 0) & inside]
+    if len(pool):
+        fill += pool[rng.integers(0, len(pool), size=(h, w))] * 0.9
+    m = blur((car & have).astype(np.float32), 2)[..., None]
+    px[j0:j1, i0:i1, :3] = img * (1 - m) + fill * m
+    print(f"  painted out {car.mean() * 100:.0f}% of the lot area (parked cars)")
+
+    out = bpy.data.images.new(d["id"] + "_clean", W, H)
+    out.pixels.foreach_set(px.ravel())
+    scene = bpy.context.scene
+    scene.view_settings.view_transform = "Standard"
+    scene.render.image_settings.file_format = "JPEG"
+    os.makedirs(os.path.join(ROOT, "public", "textures"), exist_ok=True)
+    for tag, size, quality in (("4k", 4096, 82), ("2k", 2048, 85)):
+        if size != W:
+            out.scale(size, size)
+        scene.render.image_settings.quality = quality
+        path = os.path.join(ROOT, "public", "textures", f"{d['id']}-{tag}.jpg")
+        out.save_render(path, scene=scene)
+        print("wrote", os.path.relpath(path, ROOT), f"{os.path.getsize(path) / 1024:.0f} KB")
+
+
 # ---------------------------------------------------------------- the spot
 def build_spot(path):
     reset()
@@ -290,6 +405,14 @@ def build_car(kind):
         L, W, z0, z1, cab_h, wheel_r = 4.75, 1.92, 0.36, 1.12, 0.72, 0.39
         wind_f, wind_r, cab0, cab1 = 0.55, 0.12, -2.0, 1.05  # windshield / rear glass slope runs, cabin x range
         hood_drop = 0.08
+    elif kind == "coupe":
+        L, W, z0, z1, cab_h, wheel_r = 4.5, 1.84, 0.22, 0.8, 0.5, 0.34
+        wind_f, wind_r, cab0, cab1 = 0.95, 0.95, -1.55, 0.55
+        hood_drop = 0.12
+    elif kind == "pickup":
+        L, W, z0, z1, cab_h, wheel_r = 5.4, 1.98, 0.42, 1.2, 0.78, 0.4
+        wind_f, wind_r, cab0, cab1 = 0.5, 0.06, -0.55, 1.15
+        hood_drop = 0.06
     else:
         L, W, z0, z1, cab_h, wheel_r = 4.65, 1.82, 0.26, 0.86, 0.58, 0.33
         wind_f, wind_r, cab0, cab1 = 0.85, 0.6, -1.45, 0.85
@@ -344,7 +467,9 @@ def build_car(kind):
             q = [[mid[i] + (p[i] - mid[i]) * (1 - s) + n[i] * 0.012 for i in range(3)] for p in q]
             cab.quad(*q, mi=1)
         side = k in (0, 2)
-        if side:
+        if side and kind in ("coupe", "pickup"):
+            panel(0.05, 0.95)  # two doors: one long side window
+        elif side:
             panel(0.04, 0.47); panel(0.53, 0.96)
         else:
             panel(0.03, 0.97, 0.08)
@@ -382,8 +507,47 @@ def build_car(kind):
         trim.box((cab1 - 0.2, sgn * (hw + 0.03), z1 + 0.07), (0.14, 0.14, 0.1), mi=4)  # mirror
     trim.box((L / 2 + 0.07, 0, z0 + 0.22), (0.01, 0.48, 0.13), mi=3)
     trim.box((-L / 2 - 0.07, 0, z1 - 0.42), (0.01, 0.48, 0.13), mi=3)
+    if kind == "pickup":
+        # open bed behind the cab: dark liner floor sunk into the body top, with a tailgate lip
+        bx0, bx1 = -L / 2 + 0.12, cab0 - 0.08
+        trim.box(((bx0 + bx1) / 2, 0, z1 - 0.01), (bx1 - bx0, W - 0.22, 0.04), mi=0)
+        trim.box((bx1 - 0.02, 0, z1 + 0.05), (0.05, W - 0.2, 0.1), mi=4)  # cab-side bed wall
     trim.finish(bevel=0.015, bevel_segments=1)
     export(os.path.join(OUT, f"car_{kind}.glb"))
+
+
+def build_bike():
+    """Motorcycle, front = +X, origin on the ground at its centre."""
+    reset()
+    paint = mat("Paint", (0.6, 0.6, 0.62), 0.25, 0.5)
+    tire = mat("Tire", (0.025, 0.025, 0.025), 0.85)
+    metal = mat("Rim", (0.62, 0.63, 0.65), 0.25, 1.0)
+    plastic = mat("Plastic", (0.035, 0.035, 0.04), 0.6)
+    plate = mat("Plate", (0.85, 0.82, 0.6), 0.6)
+    head = mat("Headlight", (1, 1, 0.97), 0.1, emit=(1, 0.96, 0.88), strength=3)
+    tail = mat("Taillight", (0.5, 0.02, 0.02), 0.2, emit=(1, 0.04, 0.03), strength=2)
+    r = 0.32
+    wb = 0.72
+    w = MeshBuilder("Wheels", tire, metal)
+    for x in (-wb, wb):
+        w.tube((x, -0.07, r), (x, 0.07, r), r, r, seg=20, mi=0)
+        w.tube((x, -0.075, r), (x, 0.075, r), r * 0.55, r * 0.55, seg=14, mi=1)
+    w.finish(smooth=True)
+    f = MeshBuilder("Frame", metal, plastic, paint, head, tail, plate)
+    f.tube((wb, 0, r), (wb - 0.28, 0, 1.0), 0.03, 0.03, mi=0)          # fork
+    f.tube((wb - 0.28, -0.36, 1.05), (wb - 0.28, 0.36, 1.05), 0.016, 0.016, mi=0)  # handlebar
+    f.tube((-wb, 0, r), (-0.1, 0, 0.55), 0.03, 0.03, mi=0)              # swingarm
+    f.tube((-0.1, 0, 0.55), (wb - 0.3, 0, 0.95), 0.04, 0.04, mi=0)      # frame
+    f.box((0.0, 0, 0.45), (0.5, 0.26, 0.28), mi=1)                       # engine
+    f.blob((0.28, 0, 0.9), 0.24, squash=0.6, mi=2, seed=3, subdiv=2)     # tank
+    f.box((-0.3, 0, 0.86), (0.6, 0.26, 0.09), mi=1)                      # seat
+    f.box((-0.68, 0, 0.82), (0.36, 0.2, 0.06), mi=2)                     # tail
+    f.box((wb - 0.22, 0, 0.98), (0.08, 0.16, 0.12), mi=3)                # headlight
+    f.box((-0.87, 0, 0.8), (0.03, 0.12, 0.05), mi=4)                     # taillight
+    f.box((-0.88, 0, 0.66), (0.01, 0.2, 0.12), mi=5)                     # plate
+    f.tube((-0.15, 0.12, 0.35), (-0.8, 0.14, 0.42), 0.04, 0.035, mi=0)   # exhaust
+    f.finish(smooth=True)
+    export(os.path.join(OUT, "car_bike.glb"))
 
 
 # ---------------------------------------------------------------- trees
@@ -422,8 +586,12 @@ if __name__ == "__main__":
     ids = argv or [f[:-5] for f in sorted(os.listdir(DATA)) if f.endswith(".json")]
     for i in ids:
         build_spot(os.path.join(DATA, f"{i}.json"))
+        clean_aerial(json.load(open(os.path.join(DATA, f"{i}.json"))))
     if not argv:
         build_car("sedan")
         build_car("suv")
+        build_car("coupe")
+        build_car("pickup")
+        build_bike()
         build_tree("bare")
         build_tree("leafy")

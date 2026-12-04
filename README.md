@@ -9,6 +9,22 @@ A real 3D model of the two Queens parking lots we hang out at every night. Pick 
 
 Static site (Vite + Three.js) that runs free on GitHub Pages. The scenes are modelled in Blender from real map data.
 
+## What you can do
+
+- **Crews.** Each friend group gets its own code; share the invite link (**Crew → Share invite link**) and only people with it see your cars.
+- **Park, then head out.** Pick a stall and a ride (sedan, SUV, coupe, pickup or bike, with your own colour and plate). Cars still on the way show as a see-through hologram with an ETA. Tap **I'm heading out** and **I'm here**, or switch on auto check-in, which uses your location only while you're on the way (never stored). When someone arrives, their car drives in off the street with headlights on.
+- **Vote** on tonight's lot; the big *N out tonight* card follows the crew.
+- **Honk or flash** a friend's car: their phone beeps and their lights blink for everyone.
+- **Notes on the map.** Long-press anywhere ("food truck here"); notes vanish after an hour.
+- **Food runs.** Tap a store's sign to start a run; others add their order.
+- **Usual spot and streaks** are remembered on your phone; **Past nights** shows who came and when; **Replay tonight** scrubs through the evening.
+- **Alerts** when someone parks, arrives or honks at you, while the app is open or in the background. (True push notifications with the app closed would need a server, which GitHub Pages doesn't have.)
+- **Street view** (stand in the lot, tap to walk), **photo mode** with depth of field (save or share), and a drone fly-in when it opens.
+
+The world around the lot is live too: real weather from the LaGuardia weather station (rain with wet asphalt and puddles, snow cover, fog, breath and exhaust on cold nights), street traffic, planes landing on LGA runway 4, the Manhattan skyline at its true distance, storefronts lit only while the store is actually open (hours from OpenStreetMap, labelled on the signs), and one old sodium lamp that flickers. Sound (city hum, rain, jets, honks) is synthesised in the browser and off by default.
+
+Try `?weather=rain`, `snow` or `fog` to preview the weather, and `?at=23` for a time of day.
+
 ## What's real and what's approximated
 
 | Thing | Source | Accuracy |
@@ -54,7 +70,8 @@ NYC Open Data + OpenStreetMap + NYS aerial photos
 
 - `src/world.js`: the 3D scene: loads the GLB and aerial photo, trees, stall picking, cars and name tags, sun shadows, bloom.
 - `src/look.js`: what makes it look real: physical sky, night sky with city glow, stars and the real moon, sky reflections, a light map of every lamp so the asphalt, cars and walls are lit where the fixtures actually are, and the brick/window/storefront shader.
-- `src/main.js`: the UI: lot tabs, parking form, crew list.
+- `src/main.js`: the UI: lot tabs, parking form, crew list, menu, alerts, food runs, notes, GPS check-in.
+- `src/fx.js`: weather, rain/snow, traffic, planes, skyline, exhaust. `src/hours.js`: store opening hours. `src/audio.js`: synthesised sound.
 - `src/store.js`: tonight's claims, using Firebase (shared) or localStorage (local mode). A "night" runs until 6 AM New York time, then the lot empties.
 - `src/spots.js`: the two lots. Add a third here.
 - `src/pwa.js`, `sw-template.js`, `public/manifest.webmanifest`: install and offline support. `vite.config.js` turns the template into `sw.js` at build time with the list of files to cache.
@@ -74,12 +91,12 @@ Out of the box the site runs in **local mode**: claims only live in your browser
 
 1. Go to <https://console.firebase.google.com>, create a project (Analytics not needed).
 2. **Build → Realtime Database → Create database**, pick **us-central1**, and start in **locked mode**.
-3. In the **Rules** tab, paste the contents of [`database.rules.json`](database.rules.json) and publish.
+3. In the **Rules** tab, paste the contents of [`database.rules.json`](database.rules.json) and publish. (If you set this up before crews existed, paste the rules again: data now lives under `crews/<code>/nights/<date>`.)
 4. Copy the database URL (looks like `https://the-spot-xxxxx-default-rtdb.firebaseio.com`).
 5. In this GitHub repo: **Settings → Secrets and variables → Actions → Variables → New repository variable**: name `FIREBASE_DB_URL`, value = that URL.
 6. Re-run the deploy workflow. The top-right badge switches from *Local mode* to *Live*.
 
-There's no login. Anyone with the link can park or move a car, which is the point. The rules only check that each entry looks like a real parking claim.
+There's no login. Anyone with your crew's invite link can park or move a car, which is the point. The crew code keeps groups apart but isn't a password. The rules only check that each entry looks like a real claim, vote, note or food run.
 
 ## Deploy to GitHub Pages
 
@@ -91,8 +108,8 @@ There's no login. Anyone with the link can park or move a car, which is the poin
 
 ```bash
 npm run fetch-data                 # re-download lots, buildings, streets, trees, regenerate stalls
-#   REFRESH_IMAGERY=1 npm run fetch-data   also re-downloads the aerial photos (public/textures/)
-blender -b -P blender/build_scene.py   # rebuild the GLBs in Blender
+#   REFRESH_IMAGERY=1 npm run fetch-data   also re-downloads the raw aerial photos into imagery/ (not committed)
+blender -b -P blender/build_scene.py   # rebuild the GLBs, and paint the parked cars out of the aerial photo → public/textures/
 #   or without the Blender app:  pip install bpy && python blender/build_scene.py
 ```
 

@@ -1,20 +1,88 @@
 {
   "rules": {
-    "nights": {
-      "$night": {
-        ".read": "$night.matches(/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/)",
-        "$device": {
-          ".write": "$device.matches(/^[a-z0-9]{8,32}$/)",
-          ".validate": "newData.hasChildren(['lot', 'stall', 'name', 'ts'])",
-          "lot": { ".validate": "newData.val() === 'big' || newData.val() === 'starbucks'" },
-          "stall": { ".validate": "newData.isString() && newData.val().length <= 20" },
-          "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 24" },
-          "car": { ".validate": "newData.val() === 'sedan' || newData.val() === 'suv'" },
-          "color": { ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-f]{6}$/)" },
-          "eta": { ".validate": "newData.isString() && newData.val().length <= 12" },
-          "note": { ".validate": "newData.isString() && newData.val().length <= 60" },
-          "ts": { ".validate": "newData.isNumber()" },
-          "$other": { ".validate": false }
+    "crews": {
+      "$crew": {
+        ".read": "$crew.matches(/^[a-z0-9]{4,16}$/)",
+        "nights": {
+          "$night": {
+            ".validate": "$night.matches(/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/)",
+            "claims": {
+              "$device": {
+                ".write": "$device.matches(/^[a-z0-9]{8,32}$/)",
+                ".validate": "newData.hasChildren(['lot', 'stall', 'name', 'ts'])",
+                "lot": { ".validate": "newData.val() === 'big' || newData.val() === 'starbucks'" },
+                "stall": { ".validate": "newData.isString() && newData.val().length <= 20" },
+                "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 24" },
+                "car": { ".validate": "newData.isString() && newData.val().matches(/^(sedan|suv|coupe|pickup|bike)$/)" },
+                "color": { ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-f]{6}$/)" },
+                "plate": { ".validate": "newData.isString() && newData.val().length <= 8" },
+                "eta": { ".validate": "newData.isString() && newData.val().length <= 12" },
+                "note": { ".validate": "newData.isString() && newData.val().length <= 60" },
+                "ts": { ".validate": "newData.isNumber()" },
+                "left": { ".validate": "newData.isNumber()" },
+                "arrived": { ".validate": "newData.isNumber()" },
+                "away": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 500" },
+                "$other": { ".validate": false }
+              }
+            },
+            "votes": {
+              "$device": {
+                ".write": "$device.matches(/^[a-z0-9]{8,32}$/)",
+                ".validate": "newData.hasChildren(['lot', 'name', 'ts'])",
+                "lot": { ".validate": "newData.val() === 'big' || newData.val() === 'starbucks'" },
+                "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+                "ts": { ".validate": "newData.isNumber()" },
+                "$other": { ".validate": false }
+              }
+            },
+            "pings": {
+              "$id": {
+                ".write": "$id.matches(/^[a-z0-9]{6,24}$/)",
+                ".validate": "newData.hasChildren(['from', 'to', 'kind', 'ts'])",
+                "from": { ".validate": "newData.isString() && newData.val().length <= 32" },
+                "to": { ".validate": "newData.isString() && newData.val().length <= 32" },
+                "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+                "kind": { ".validate": "newData.val() === 'honk' || newData.val() === 'flash'" },
+                "ts": { ".validate": "newData.isNumber()" },
+                "$other": { ".validate": false }
+              }
+            },
+            "notes": {
+              "$id": {
+                ".write": "$id.matches(/^[a-z0-9]{6,24}$/)",
+                ".validate": "newData.hasChildren(['lot', 'x', 'y', 'text', 'ts'])",
+                "lot": { ".validate": "newData.val() === 'big' || newData.val() === 'starbucks'" },
+                "x": { ".validate": "newData.isNumber()" },
+                "y": { ".validate": "newData.isNumber()" },
+                "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 60" },
+                "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+                "by": { ".validate": "newData.isString() && newData.val().length <= 32" },
+                "ts": { ".validate": "newData.isNumber()" },
+                "$other": { ".validate": false }
+              }
+            },
+            "runs": {
+              "$id": {
+                ".write": "$id.matches(/^[a-z0-9]{6,24}$/)",
+                ".validate": "newData.hasChildren(['lot', 'place', 'ts'])",
+                "lot": { ".validate": "newData.val() === 'big' || newData.val() === 'starbucks'" },
+                "place": { ".validate": "newData.isString() && newData.val().length <= 60" },
+                "by": { ".validate": "newData.isString() && newData.val().length <= 32" },
+                "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+                "ts": { ".validate": "newData.isNumber()" },
+                "orders": {
+                  "$device": {
+                    ".validate": "newData.hasChildren(['name', 'text'])",
+                    "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+                    "text": { ".validate": "newData.isString() && newData.val().length <= 80" },
+                    "$other": { ".validate": false }
+                  }
+                },
+                "$other": { ".validate": false }
+              }
+            },
+            "$other": { ".validate": false }
+          }
         }
       }
     }
