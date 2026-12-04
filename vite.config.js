@@ -26,6 +26,9 @@ function serviceWorker() {
       for (const p of walk('public')) {
         const name = relative('public', p).split('\\').join('/');
         if (name.startsWith('screenshots/')) continue; // only used by install dialogs
+        // aerial photos: only the 2k copy is precached (phones use it, and it's the offline
+        // fallback); desktops fetch the 4k one on demand and the worker caches it then
+        if (/^textures\/.*(-4k\.jpg|\.json)$/.test(name)) continue;
         files.push(name);
         hash.update(name).update(readFileSync(p));
       }

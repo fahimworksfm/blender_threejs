@@ -17,12 +17,15 @@ Static site (Vite + Three.js) that runs free on GitHub Pages. The scenes are mod
 | Buildings + heights | OpenStreetMap (NYC building import) | Real footprints and heights |
 | Streets, sidewalks, parking aisles | OpenStreetMap | Real, traced from imagery |
 | Store signs | OpenStreetMap (Starbucks, Five Guys, Walgreens, AutoZone…) | Real |
-| Sun and moon | Calculated for Queens at the current time | Real. The scene goes dark when it's actually dark out |
+| Ground + rooftops | 2024 NYS aerial photo (15 cm/pixel), draped over the ground and building roofs | Real photo, so the painted lines, curbs and sidewalks are the real ones. It also shows the cars that happened to be parked when it was taken |
+| Street trees | NYC Street Tree Census | Real spot, sized by trunk diameter. Bare from November to April, leafy the rest of the year |
+| Street lights | OSM lamps plus estimates every ~32 m along the streets | Approximate |
+| Sun, moon, stars | Calculated for Queens at the current time, including the moon's phase | Real. The scene goes dark when it's actually dark out |
 | **Stalls** | Laid out along the real aisles (2.7 m × 5.5 m, standard NYC size) | **Approximate**: no public data has individual stalls |
 | Light poles | 2 from OSM, the rest spaced every ~30 m along the aisles | Approximate |
-| Building windows | Shader pattern | Decorative |
+| Wall colours, brick, windows, storefronts | Shader pattern; brick or beige for homes, plainer for shops | Decorative, picked to look like the neighbourhood |
 
-The Starbucks lot comes out a bit sparse (84 stalls) because only some of its aisles are mapped. To make the stalls exact, map them on [openstreetmap.org](https://www.openstreetmap.org) and re-run the pipeline below.
+The Starbucks lot comes out a bit sparse (91 stalls) because only some of its aisles are mapped. To make the stalls exact, map them on [openstreetmap.org](https://www.openstreetmap.org) and re-run the pipeline below.
 
 ## On your phone
 
@@ -34,21 +37,23 @@ The Spot is built phone-first and installs like a real app (it's a PWA):
 - **Works with no signal:** the app, both lots and the 3D models are stored on the phone after the first visit. Tonight's claims still need a connection.
 - One finger drags the map, two fingers zoom and twist. Taps don't have to hit a stall exactly; the nearest one is picked.
 - "Who's out tonight" is a bottom sheet: swipe it up for the full list.
+- Phones get a lighter version of the graphics (2k photo instead of 4k, smaller shadows, half-resolution glow), so it stays smooth and easy on the battery.
 - When a new version is deployed, the app shows *New version ready · tap to update*.
 
 ## How it works
 
 ```
-NYC Open Data + OpenStreetMap
+NYC Open Data + OpenStreetMap + NYS aerial photos
         │  scripts/fetch-data.mjs      → public/data/<lot>.json  (local metres, stall layout)
         ▼
      Blender
-        │  blender/build_scene.py      → public/models/<lot>.glb, car_sedan.glb, car_suv.glb
+        │  blender/build_scene.py      → public/models/<lot>.glb, car_*.glb, tree_*.glb
         ▼
      Three.js  (src/)                  → night scene, clickable stalls, live "who's out tonight"
 ```
 
-- `src/world.js`: the 3D scene: loads the GLB, lit windows, lamp light pools, stall picking, cars and name tags, real sun position.
+- `src/world.js`: the 3D scene: loads the GLB and aerial photo, trees, stall picking, cars and name tags, sun shadows, bloom.
+- `src/look.js`: what makes it look real: physical sky, night sky with city glow, stars and the real moon, sky reflections, a light map of every lamp so the asphalt, cars and walls are lit where the fixtures actually are, and the brick/window/storefront shader.
 - `src/main.js`: the UI: lot tabs, parking form, crew list.
 - `src/store.js`: tonight's claims, using Firebase (shared) or localStorage (local mode). A "night" runs until 6 AM New York time, then the lot empties.
 - `src/spots.js`: the two lots. Add a third here.
@@ -85,13 +90,14 @@ There's no login. Anyone with the link can park or move a car, which is the poin
 ## Rebuild the map or the 3D models
 
 ```bash
-npm run fetch-data                 # re-download lots, buildings, streets, regenerate stalls
+npm run fetch-data                 # re-download lots, buildings, streets, trees, regenerate stalls
+#   REFRESH_IMAGERY=1 npm run fetch-data   also re-downloads the aerial photos (public/textures/)
 blender -b -P blender/build_scene.py   # rebuild the GLBs in Blender
 #   or without the Blender app:  pip install bpy && python blender/build_scene.py
 ```
 
-Re-running keeps stall ids stable as long as the aisles don't change, so tonight's claims stay put. If you open the GLBs in Blender to hand-tune them (trees, a Starbucks awning, the actual cars), keep the material names. The app looks for `Building` (lit windows), `LampGlow` (night lights) and `Paint` (car colour).
+Re-running keeps stall ids stable as long as the aisles don't change, so tonight's claims stay put. If you open the GLBs in Blender to hand-tune them (trees, a Starbucks awning, the actual cars), keep the material names. The app looks for `Aerial` and `Roof` (get the photo), `Building` (brick, windows), `LampGlow` (night lights), `Paint` and `Glass` (cars), `Bark` and `Leaves` (trees).
 
 ## Credits
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL) · Lot outlines: [NYC Planimetric Database](https://data.cityofnewyork.us/d/7cgt-uhhz), NYC Open Data.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL) · Lot outlines: [NYC Planimetric Database](https://data.cityofnewyork.us/d/7cgt-uhhz) and [Street Tree Census](https://data.cityofnewyork.us/d/hn5i-inap), NYC Open Data · Aerial imagery: [NYS ITS GIS Program Office](https://orthos.its.ny.gov).

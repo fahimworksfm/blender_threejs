@@ -1,8 +1,10 @@
 """Build the hangout-spot scenes in Blender and export them as GLB for Three.js.
 
 Reads  public/data/<id>.json   (made by scripts/fetch-data.mjs)
-Writes public/models/<id>.glb  (streets, lot, stall paint, curbs, buildings, light poles)
-       public/models/car_sedan.glb, public/models/car_suv.glb
+Writes public/models/<id>.glb        ground + rooftops UV-mapped to the aerial photo, buildings,
+                                     light poles, street lamps
+       public/models/car_sedan.glb, car_suv.glb
+       public/models/tree_bare.glb, tree_leafy.glb
 
 Run with Blender:          blender -b -P blender/build_scene.py
 or with the bpy module:    python blender/build_scene.py          (pip install bpy)
@@ -11,11 +13,12 @@ Optional: -- big           to build only one spot
 Coordinates: data is metres, x = east, y = north. Blender is Z-up; the glTF exporter
 turns that into Three.js Y-up (x, y, z) -> (x, z, -y).
 
-Material names matter: the web app looks for them (e.g. "Paint" on cars is recoloured
-per person, "LampGlow" drives the night lights, "Building" gets lit windows).
+The aerial photo itself is not embedded: the web app picks a 2k or 4k copy per device and
+puts it on every material whose name is "Aerial" or "Roof" (both are UV-mapped to it here).
+Other material names the app looks for: "Building" (facade shader), "LampGlow" (night
+lights), "Paint" (recoloured per person), "Glass", "Leaves", "Bark".
 """
-import bpy, bmesh, json, math, os, sys
-from mathutils import Vector
+import bpy, bmesh, json, math, os, sys, random
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DATA = os.path.join(ROOT, "public", "data")
@@ -28,7 +31,7 @@ def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def mat(name, color, rough=0.8, metal=0.0, emit=None, strength=1.0, alpha=1.0):
+def mat(name, color, rough=0.8, metal=0.0, emit=None, strength=1.0):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     m.use_nodes = True
     b = m.node_tree.nodes.get("Principled BSDF")
@@ -38,91 +41,112 @@ def mat(name, color, rough=0.8, metal=0.0, emit=None, strength=1.0, alpha=1.0):
     if emit:
         b.inputs["Emission Color"].default_value = (*emit, 1)
         b.inputs["Emission Strength"].default_value = strength
-    if alpha < 1:
-        b.inputs["Alpha"].default_value = alpha
-        m.surface_render_method = "BLENDED"
     return m
 
 
+def signed_area(pts):
+    return sum(pts[i - 1][0] * pts[i][1] - pts[i][0] * pts[i - 1][1] for i in range(len(pts))) / 2
+
+
 class MeshBuilder:
-    """Accumulates geometry for one object/material so the GLB stays light."""
+    """Accumulates geometry for one object so the GLB stays light. Optional per-face materials."""
 
-    def __init__(self, name, material):
-        self.name, self.material = name, material
+    def __init__(self, name, *materials):
+        self.name, self.materials = name, list(materials)
         self.bm = bmesh.new()
+        self.uv = self.bm.loops.layers.uv.new("UVMap")
+        self.uv_fn = None  # (x, y, z) -> (u, v), used for faces made while it is set
+        self.col = None    # optional per-face colour layer (building facade tints)
+        self.color = (1, 1, 1, 1)
 
-    def poly(self, pts, z=0.0, height=0.0):
-        """Flat polygon at z, optionally extruded up by height (walls + roof)."""
+    def _face(self, verts, mi=0):
+        try:
+            f = self.bm.faces.new(verts)
+        except ValueError:
+            return None
+        f.material_index = mi
+        if self.col is not None:
+            for loop in f.loops:
+                loop[self.col] = self.color
+        if self.uv_fn:
+            for loop in f.loops:
+                loop[self.uv].uv = self.uv_fn(*loop.vert.co)
+        return f
+
+    def use_colors(self):
+        self.col = self.bm.loops.layers.color.new("Col")
+
+    def poly(self, pts, z=0.0, height=0.0, mi=0, top_mi=None, top_color=None):
+        """Flat polygon at z, optionally extruded into walls (mi) with a top (top_mi)."""
         if len(pts) < 3:
             return
         if signed_area(pts) < 0:
             pts = list(reversed(pts))
-        vs = [self.bm.verts.new((x, y, z)) for x, y in pts]
-        try:
-            f = self.bm.faces.new(vs)
-        except ValueError:
+        if height <= 0:
+            self._face([self.bm.verts.new((x, y, z)) for x, y in pts], mi)
             return
-        if height > 0:
-            r = bmesh.ops.extrude_face_region(self.bm, geom=[f])
-            top = [e for e in r["geom"] if isinstance(e, bmesh.types.BMVert)]
-            bmesh.ops.translate(self.bm, vec=(0, 0, height), verts=top)
-            bmesh.ops.delete(self.bm, geom=[f], context="FACES")  # bottom never seen
+        bot = [self.bm.verts.new((x, y, z)) for x, y in pts]
+        top = [self.bm.verts.new((x, y, z + height)) for x, y in pts]
+        n = len(pts)
+        for i in range(n):
+            j = (i + 1) % n
+            self._face([bot[i], bot[j], top[j], top[i]], mi)
+        wall = self.color
+        if top_color:
+            self.color = top_color
+        self._face(top, mi if top_mi is None else top_mi)
+        self.color = wall
 
-    def quad(self, a, b, c, d):
-        vs = [self.bm.verts.new(p) for p in (a, b, c, d)]
-        self.bm.faces.new(vs)
+    def quad(self, a, b, c, d, mi=0):
+        return self._face([self.bm.verts.new(p) for p in (a, b, c, d)], mi)
 
-    def box(self, center, size, rot_z=0.0):
+    def box(self, center, size, rot_z=0.0, mi=0):
         cx, cy, cz = center
         sx, sy, sz = (s / 2 for s in size)
         c, s = math.cos(rot_z), math.sin(rot_z)
-        def P(u, v, w):
-            return (cx + u * c - v * s, cy + u * s + v * c, cz + w)
+        P = lambda u, v, w: (cx + u * c - v * s, cy + u * s + v * c, cz + w)
         v = [self.bm.verts.new(P(u, vv, w)) for u in (-sx, sx) for vv in (-sy, sy) for w in (-sz, sz)]
         for idx in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)):
-            self.bm.faces.new([v[i] for i in idx])
+            self._face([v[i] for i in idx], mi)
 
-    def cylinder(self, center, radius, height, seg=10, axis="z", rot_z=0.0):
-        cx, cy, cz = center
-        c0, s0 = math.cos(rot_z), math.sin(rot_z)
+    def tube(self, a, b, r0, r1, seg=8, mi=0, caps=True):
+        """Tapered cylinder between two 3D points (poles, trunks, branches)."""
+        ax, ay, az = a
+        d = [b[i] - a[i] for i in range(3)]
+        L = math.sqrt(sum(x * x for x in d)) or 1e-6
+        w = [x / L for x in d]
+        # any vector not parallel to w
+        t = (1, 0, 0) if abs(w[0]) < 0.9 else (0, 1, 0)
+        u = cross(w, t); un = norm(u); u = [x / un for x in u]
+        v = cross(w, u)
         rings = []
-        for h in (-height / 2, height / 2):
-            ring = []
-            for i in range(seg):
-                a = 2 * math.pi * i / seg
-                if axis == "z":
-                    p = (radius * math.cos(a), radius * math.sin(a), h)
-                else:  # wheel: axis along local y
-                    p = (radius * math.cos(a), h, radius * math.sin(a))
-                u, v, w = p
-                ring.append(self.bm.verts.new((cx + u * c0 - v * s0, cy + u * s0 + v * c0, cz + w)))
-            rings.append(ring)
-        for i in range(seg):
-            j = (i + 1) % seg
-            self.bm.faces.new([rings[0][i], rings[0][j], rings[1][j], rings[1][i]])
-        self.bm.faces.new(list(reversed(rings[0])))
-        self.bm.faces.new(rings[1])
+        for (px, py, pz), r in ((a, r0), (b, r1)):
+            rings.append([self.bm.verts.new((px + r * (math.cos(2 * math.pi * k / seg) * u[0] + math.sin(2 * math.pi * k / seg) * v[0]),
+                                             py + r * (math.cos(2 * math.pi * k / seg) * u[1] + math.sin(2 * math.pi * k / seg) * v[1]),
+                                             pz + r * (math.cos(2 * math.pi * k / seg) * u[2] + math.sin(2 * math.pi * k / seg) * v[2])))
+                          for k in range(seg)])
+        for k in range(seg):
+            j = (k + 1) % seg
+            self._face([rings[0][k], rings[0][j], rings[1][j], rings[1][k]], mi)
+        if caps:
+            self._face(list(reversed(rings[0])), mi)
+            self._face(rings[1], mi)
 
-    def ribbon(self, line, width, z, cap=True):
-        """Thick polyline (streets, sidewalks, paint) as a strip of quads."""
-        hw = width / 2
-        for i in range(1, len(line)):
-            (ax, ay), (bx, by) = line[i - 1], line[i]
-            dx, dy = bx - ax, by - ay
-            L = math.hypot(dx, dy)
-            if L < 1e-3:
-                continue
-            nx, ny = -dy / L * hw, dx / L * hw
-            self.quad((ax + nx, ay + ny, z), (ax - nx, ay - ny, z), (bx - nx, by - ny, z), (bx + nx, by + ny, z))
-        if cap:  # round joints so corners have no gaps
-            for x, y in line:
-                self.disc((x, y), hw, z)
+    def blob(self, center, radius, squash=1.0, mi=0, seed=0, subdiv=2):
+        """Lumpy sphere (tree crowns)."""
+        rnd = random.Random(seed)
+        tmp = bmesh.new()
+        bmesh.ops.create_icosphere(tmp, subdivisions=subdiv, radius=radius)
+        vmap = {}
+        for vert in tmp.verts:
+            x, y, z = vert.co
+            k = 1 + rnd.uniform(-0.18, 0.18)
+            vmap[vert] = self.bm.verts.new((center[0] + x * k, center[1] + y * k, center[2] + z * k * squash))
+        for f in tmp.faces:
+            self._face([vmap[v] for v in f.verts], mi)
+        tmp.free()
 
-    def disc(self, c, r, z, seg=10):
-        vs = [self.bm.verts.new((c[0] + r * math.cos(2 * math.pi * i / seg), c[1] + r * math.sin(2 * math.pi * i / seg), z)) for i in range(seg)]
-        self.bm.faces.new(vs)
-
-    def finish(self, collection=None, smooth=False):
+    def finish(self, smooth=False, bevel=0.0, bevel_segments=2, auto_smooth=False):
         if not self.bm.verts:
             self.bm.free()
             return None
@@ -130,199 +154,267 @@ class MeshBuilder:
         bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces)
         self.bm.to_mesh(me)
         self.bm.free()
+        if me.color_attributes:
+            # make our colour layer the one the glTF exporter writes as COLOR_0
+            me.color_attributes.active_color_index = 0
+            me.color_attributes.render_color_index = 0
+        for m in self.materials:
+            me.materials.append(m)
+        ob = bpy.data.objects.new(self.name, me)
+        bpy.context.scene.collection.objects.link(ob)
         if smooth:
             me.shade_smooth()
-        me.materials.append(self.material)
-        ob = bpy.data.objects.new(self.name, me)
-        (collection or bpy.context.scene.collection).objects.link(ob)
+        if bevel:
+            mod = ob.modifiers.new("Bevel", "BEVEL")
+            mod.width = bevel
+            mod.segments = bevel_segments
+            mod.limit_method = "ANGLE"
+            mod.harden_normals = True
+            me.shade_smooth()
+        if auto_smooth:
+            ob.modifiers.new("WN", "WEIGHTED_NORMAL").keep_sharp = True
         return ob
 
 
-def signed_area(pts):
-    return sum(pts[i - 1][0] * pts[i][1] - pts[i][0] * pts[i - 1][1] for i in range(len(pts))) / 2
+def cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def norm(a):
+    return math.sqrt(sum(x * x for x in a)) or 1e-9
 
 
 def export(path):
     bpy.ops.export_scene.gltf(
         filepath=path, export_format="GLB", export_apply=True, export_yup=True,
         export_materials="EXPORT", export_cameras=False, export_lights=False,
+        export_vertex_color="ACTIVE",
     )
     print("wrote", os.path.relpath(path, ROOT), f"{os.path.getsize(path) / 1024:.0f} KB")
-
-
-# ---------------------------------------------------------------- materials
-def scene_materials():
-    return dict(
-        ground=mat("Ground", (0.16, 0.16, 0.17), 0.95),
-        sidewalk=mat("Sidewalk", (0.34, 0.33, 0.31), 0.9),
-        road=mat("Road", (0.07, 0.07, 0.075), 0.85),
-        lot=mat("LotAsphalt", (0.095, 0.095, 0.1), 0.8),
-        paint=mat("StallPaint", (0.85, 0.85, 0.8), 0.6),
-        yellow=mat("RoadYellow", (0.85, 0.62, 0.1), 0.6),
-        curb=mat("Curb", (0.5, 0.49, 0.46), 0.9),
-        building=mat("Building", (0.42, 0.38, 0.34), 0.9),
-        roof=mat("Roof", (0.2, 0.2, 0.21), 0.95),
-        metal=mat("PoleMetal", (0.25, 0.26, 0.27), 0.5, 0.8),
-        glow=mat("LampGlow", (1.0, 0.85, 0.6), 0.4, emit=(1.0, 0.72, 0.42), strength=6.0),
-    )
 
 
 # ---------------------------------------------------------------- the spot
 def build_spot(path):
     reset()
     d = json.load(open(path))
-    M = scene_materials()
-    R = 200
-    # ground
-    g = MeshBuilder("Ground", M["ground"])
-    g.poly([(-R, -R), (R, -R), (R, R), (-R, R)], z=-0.05)
+    I = d["imagery"]
+    aerial = mat("Aerial", (1, 1, 1), 0.92)
+    roof = mat("Roof", (1, 1, 1), 0.85)
+    building = mat("Building", (0.5, 0.45, 0.4), 0.88)
+    far = mat("FarGround", (0.11, 0.11, 0.115), 0.95)
+    metal = mat("PoleMetal", (0.32, 0.33, 0.34), 0.45, 0.85)
+    concrete = mat("Concrete", (0.55, 0.54, 0.5), 0.9)
+    glow = mat("LampGlow", (1.0, 0.95, 0.85), 0.3, emit=(1.0, 0.86, 0.66), strength=6.0)
+    housing = mat("LampHousing", (0.12, 0.12, 0.13), 0.5, 0.6)
+
+    # UVs straight from the photo's footprint, so ground and roofs line up with it
+    uv_of = lambda x, y, z: ((x - I["x0"]) / (I["x1"] - I["x0"]), (y - I["y0"]) / (I["y1"] - I["y0"]))
+
+    g = MeshBuilder("AerialGround", aerial)
+    g.uv_fn = uv_of
+    # a 12 x 12 grid rather than one quad: better precision for lighting and fog on phones
+    n = 12
+    xs = [I["x0"] + (I["x1"] - I["x0"]) * i / n for i in range(n + 1)]
+    ys = [I["y0"] + (I["y1"] - I["y0"]) * i / n for i in range(n + 1)]
+    for i in range(n):
+        for j in range(n):
+            g.quad((xs[i], ys[j], 0), (xs[i + 1], ys[j], 0), (xs[i + 1], ys[j + 1], 0), (xs[i], ys[j + 1], 0))
     g.finish()
 
-    # streets: draw widest first, each class a hair higher so crossings don't flicker
-    roads = MeshBuilder("Streets", M["road"])
-    walks = MeshBuilder("Sidewalks", M["sidewalk"])
-    yellow = MeshBuilder("CenterLines", M["yellow"])
-    order = {"trunk": 0, "primary": 1, "secondary": 2, "tertiary": 3, "residential": 4, "unclassified": 4, "living_street": 5, "service": 6, "sidewalk": 7}
-    for r in sorted(d["roads"], key=lambda r: order.get(r["kind"], 9)):
-        if r["kind"] == "sidewalk":
-            walks.ribbon(r["line"], r["w"], 0.12)
-            continue
-        z = 0.0 + order.get(r["kind"], 9) * 0.004
-        roads.ribbon(r["line"], r["w"], z)
-        if r["kind"] in ("trunk", "primary", "secondary", "tertiary") and not r.get("oneway"):
-            for off in (-0.12, 0.12):
-                line = offset_line(r["line"], off)
-                yellow.ribbon(line, 0.12, z + 0.01, cap=False)
-    roads.finish(); walks.finish(); yellow.finish()
+    # beyond the photo: plain ground out to the horizon (hidden by fog)
+    f = MeshBuilder("FarGround", far)
+    R = 1500
+    outer = [(-R, -R), (R, -R), (R, R), (-R, R)]
+    inner = [(I["x0"], I["y0"]), (I["x1"], I["y0"]), (I["x1"], I["y1"]), (I["x0"], I["y1"])]
+    for k in range(4):
+        a, b = outer[k], outer[(k + 1) % 4]
+        c, e = inner[(k + 1) % 4], inner[k]
+        f.quad((*a, -0.02), (*b, -0.02), (*c, -0.02), (*e, -0.02))
+    f.finish()
 
-    # the lot: asphalt + raised curb around it
-    lot = MeshBuilder("Lot", M["lot"])
-    lot.poly(d["lot"]["poly"], z=0.06)
-    lot.finish()
-    curb = MeshBuilder("LotCurb", M["curb"])
-    ring = d["lot"]["poly"] + [d["lot"]["poly"][0]]
-    for i in range(1, len(ring)):
-        a, b = ring[i - 1], ring[i]
-        L = math.hypot(b[0] - a[0], b[1] - a[1])
-        if L < 0.2:
-            continue
-        ang = math.atan2(b[1] - a[1], b[0] - a[0])
-        curb.box(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.11), (L + 0.3, 0.3, 0.15), ang)
-    curb.finish()
+    # buildings: walls use the facade shader, roofs show the real rooftop from the photo
+    b = MeshBuilder("Buildings", building, roof)
+    b.uv_fn = uv_of
+    b.use_colors()
+    # facade tints typical of these Queens blocks (linear RGB): red & tan brick, beige & grey stucco
+    homes = [(0.36, 0.13, 0.08), (0.42, 0.18, 0.1), (0.5, 0.32, 0.2), (0.55, 0.45, 0.33), (0.28, 0.1, 0.07), (0.6, 0.55, 0.45)]
+    shops = [(0.62, 0.58, 0.5), (0.5, 0.5, 0.48), (0.7, 0.64, 0.52), (0.45, 0.4, 0.36)]
+    for bd in d["buildings"]:
+        retail = bd.get("kind") in ("retail", "commercial", "supermarket") or bool(bd.get("name"))
+        pal = shops if retail else homes
+        b.color = (*pal[bd["id"] % len(pal)], 1.0 if not retail else 0.5)  # alpha 0.5 marks shops for the shader
+        b.poly(bd["poly"], z=0.0, height=bd["h"], mi=0, top_mi=1, top_color=(1, 1, 1, 1))
+    b.finish()
 
-    # stall paint: the two side lines of every stall (shared lines just overlap)
-    paint = MeshBuilder("StallLines", M["paint"])
-    for s in d["stalls"]:
-        cx, cy = s["c"]
-        a = s["a"]
-        c, sn = math.cos(a), math.sin(a)
-        for side in (-1.35, 1.35):
-            # line runs along the stall depth (5.5 m), offset sideways by half the width
-            px, py = cx - side * sn, cy + side * c
-            paint.box((px, py, 0.075), (5.3, 0.1, 0.01), a)
-    paint.finish()
-
-    # buildings: walls + flat roof as separate materials so the roof stays dark
-    walls = MeshBuilder("Buildings", M["building"])
-    roofs = MeshBuilder("Roofs", M["roof"])
-    for b in d["buildings"]:
-        walls.poly(b["poly"], z=0.0, height=b["h"])
-        roofs.poly(b["poly"], z=b["h"] + 0.02)
-    walls.finish(); roofs.finish()
-
-    # light poles: lot poles are 9 m twin-heads, street lamps 8 m cobra heads
-    metal = MeshBuilder("LightPoles", M["metal"])
-    glow = MeshBuilder("LampHeads", M["glow"])
+    # lot light poles: concrete pier, tapered steel pole, two flat LED heads
+    poles = MeshBuilder("LightPoles", metal, concrete, housing, glow)
     for x, y in d["poles"]:
-        metal.cylinder((x, y, 4.5), 0.12, 9.0, seg=8)
-        metal.box((x, y, 0.3), (0.6, 0.6, 0.6))  # concrete-ish base
+        poles.tube((x, y, 0), (x, y, 0.75), 0.32, 0.3, seg=12, mi=1)
+        poles.tube((x, y, 0.75), (x, y, 9.0), 0.11, 0.07, seg=10, mi=0)
         for sgn in (-1, 1):
-            metal.box((x + sgn * 0.7, y, 8.95), (1.4, 0.12, 0.12))
-            glow.box((x + sgn * 1.25, y, 8.82), (0.7, 0.4, 0.12))
-    for x, y in d["streetLamps"]:
-        metal.cylinder((x, y, 4.0), 0.1, 8.0, seg=8)
-        glow.box((x, y + 0.8, 7.9), (0.4, 1.0, 0.15))
-    metal.finish(); glow.finish()
+            poles.tube((x, y, 8.85), (x + sgn * 1.1, y, 8.95), 0.045, 0.04, seg=6, mi=0)
+            poles.box((x + sgn * 1.45, y, 8.95), (0.75, 0.38, 0.09), mi=2)
+            poles.box((x + sgn * 1.45, y, 8.895), (0.68, 0.32, 0.02), mi=3)
+    poles.finish(bevel=0.01, bevel_segments=1)
 
-    out = os.path.join(OUT, f"{d['id']}.glb")
-    export(out)
+    # NYC street lamps: 8 m pole, curved mast arm, cobra head facing the street
+    street = MeshBuilder("StreetLamps", metal, housing, glow)
+    for x, y, ang in d["streetLamps"]:
+        c, s = math.cos(ang), math.sin(ang)
+        at = lambda r, z: (x + c * r, y + s * r, z)
+        street.tube((x, y, 0), (x, y, 7.6), 0.12, 0.08, seg=10, mi=0)
+        pts = [at(0, 7.6), at(0.6, 8.05), at(1.4, 8.2), at(2.1, 8.15)]
+        for p0, p1 in zip(pts, pts[1:]):
+            street.tube(p0, p1, 0.05, 0.045, seg=6, mi=0)
+        street.box(at(2.45, 8.1), (0.75, 0.36, 0.18), rot_z=ang, mi=1)
+        street.box(at(2.45, 8.0), (0.6, 0.3, 0.02), rot_z=ang, mi=2)
+    street.finish()
 
-
-def offset_line(line, off):
-    out = []
-    for i, (x, y) in enumerate(line):
-        a = line[max(i - 1, 0)]
-        b = line[min(i + 1, len(line) - 1)]
-        dx, dy = b[0] - a[0], b[1] - a[1]
-        L = math.hypot(dx, dy) or 1
-        out.append((x - dy / L * off, y + dx / L * off))
-    return out
+    export(os.path.join(OUT, f"{d['id']}.glb"))
 
 
 # ---------------------------------------------------------------- cars
 def build_car(kind):
-    """Low-poly car, front = +X, origin on the ground at its centre."""
+    """Low-poly but believable car, front = +X, origin on the ground at its centre."""
     reset()
-    paint = mat("Paint", (0.6, 0.6, 0.62), 0.35, 0.6)
-    glass = mat("Glass", (0.03, 0.04, 0.05), 0.1, 0.2)
-    tire = mat("Tire", (0.03, 0.03, 0.03), 0.9)
-    rim = mat("Rim", (0.55, 0.55, 0.57), 0.3, 0.9)
-    head = mat("Headlight", (1, 1, 0.95), 0.2, emit=(1, 0.95, 0.85), strength=4)
-    tail = mat("Taillight", (0.6, 0.02, 0.02), 0.3, emit=(1, 0.05, 0.03), strength=3)
+    paint = mat("Paint", (0.6, 0.6, 0.62), 0.25, 0.5)
+    glass = mat("Glass", (0.02, 0.025, 0.03), 0.05, 0.0)
+    tire = mat("Tire", (0.025, 0.025, 0.025), 0.85)
+    rim = mat("Rim", (0.62, 0.63, 0.65), 0.25, 1.0)
+    plastic = mat("Plastic", (0.035, 0.035, 0.04), 0.6)
+    plate = mat("Plate", (0.85, 0.82, 0.6), 0.6)
+    head = mat("Headlight", (1, 1, 0.97), 0.1, emit=(1, 0.96, 0.88), strength=3)
+    tail = mat("Taillight", (0.5, 0.02, 0.02), 0.2, emit=(1, 0.04, 0.03), strength=2)
 
     if kind == "suv":
-        L, W, body_h, clear, cab_h, cab_len, cab_off, wheel_r = 4.8, 1.95, 0.85, 0.32, 0.75, 2.9, -0.25, 0.4
+        L, W, z0, z1, cab_h, wheel_r = 4.75, 1.92, 0.36, 1.12, 0.72, 0.39
+        wind_f, wind_r, cab0, cab1 = 0.55, 0.12, -2.0, 1.05  # windshield / rear glass slope runs, cabin x range
+        hood_drop = 0.08
     else:
-        L, W, body_h, clear, cab_h, cab_len, cab_off, wheel_r = 4.6, 1.82, 0.62, 0.22, 0.58, 2.4, -0.15, 0.34
+        L, W, z0, z1, cab_h, wheel_r = 4.65, 1.82, 0.26, 0.86, 0.58, 0.33
+        wind_f, wind_r, cab0, cab1 = 0.85, 0.6, -1.45, 0.85
+        hood_drop = 0.1
 
+    # ---- body shell: side profile extruded across the width, then bevelled round
     body = MeshBuilder("Body", paint)
     bm = body.bm
-    # body: box with a sloped hood/trunk nose made from a side profile
-    z0, z1 = clear, clear + body_h
-    prof = [(-L / 2, z0 + 0.05), (L / 2, z0 + 0.05), (L / 2, z1 - 0.2), (L / 2 - 0.5, z1), (-L / 2 + 0.3, z1), (-L / 2, z1 - 0.12)]
-    left = [bm.verts.new((x, -W / 2, z)) for x, z in prof]
-    right = [bm.verts.new((x, W / 2, z)) for x, z in prof]
+    prof = [(-L / 2 + 0.05, z0 + 0.12), (L / 2 - 0.05, z0 + 0.12), (L / 2, z0 + 0.3), (L / 2, z1 - 0.18),
+            (L / 2 - 0.35, z1 - hood_drop * 0.5), (cab1, z1), (cab0, z1), (-L / 2 + 0.1, z1 - 0.04), (-L / 2, z1 - 0.25), (-L / 2, z0 + 0.3)]
+    hw = W / 2
+    left = [bm.verts.new((x, -hw, z)) for x, z in prof]
+    right = [bm.verts.new((x, hw, z)) for x, z in prof]
     bm.faces.new(left)
     bm.faces.new(list(reversed(right)))
-    n = len(prof)
-    for i in range(n):
-        j = (i + 1) % n
+    for i in range(len(prof)):
+        j = (i + 1) % len(prof)
         bm.faces.new([left[i], left[j], right[j], right[i]])
-    body.finish(smooth=False)
+    body.finish(bevel=0.09, bevel_segments=3)
 
-    cab = MeshBuilder("Cabin", glass)
-    cb = cab.bm
-    c0 = cab_off
-    bot = [(c0 - cab_len / 2, -W / 2 + 0.08), (c0 + cab_len / 2, -W / 2 + 0.08), (c0 + cab_len / 2, W / 2 - 0.08), (c0 - cab_len / 2, W / 2 - 0.08)]
-    inset_f, inset_r, inset_s = 0.65 if kind != "suv" else 0.35, 0.45 if kind != "suv" else 0.1, 0.12
-    top = [(c0 - cab_len / 2 + inset_r, -W / 2 + 0.08 + inset_s), (c0 + cab_len / 2 - inset_f, -W / 2 + 0.08 + inset_s),
-           (c0 + cab_len / 2 - inset_f, W / 2 - 0.08 - inset_s), (c0 - cab_len / 2 + inset_r, W / 2 - 0.08 - inset_s)]
-    vb = [cb.verts.new((x, y, z1)) for x, y in bot]
-    vt = [cb.verts.new((x, y, z1 + cab_h)) for x, y in top]
+    # ---- cabin (greenhouse): painted frame with glass panels set into each face
+    cab = MeshBuilder("Cabin", paint, glass)
+    inset_y = 0.1
+    top_y = hw - inset_y - 0.14
+    bot = [(cab0, -hw + inset_y), (cab1, -hw + inset_y), (cab1, hw - inset_y), (cab0, hw - inset_y)]
+    top = [(cab0 + wind_r, -top_y), (cab1 - wind_f, -top_y), (cab1 - wind_f, top_y), (cab0 + wind_r, top_y)]
+    zb, zt = z1, z1 + cab_h
+    vb = [(x, y, zb) for x, y in bot]
+    vt = [(x, y, zt) for x, y in top]
+    faces = []
     for i in range(4):
         j = (i + 1) % 4
-        cb.faces.new([vb[i], vb[j], vt[j], vt[i]])
-    cab.finish()
-    roof = MeshBuilder("Roof", paint)
-    roof.poly(top, z=z1 + cab_h + 0.001, height=0.05)
-    roof.finish()
+        faces.append([vb[i], vb[j], vt[j], vt[i]])
+    for fpts in faces:
+        cab.quad(*fpts, mi=0)
+    cab.quad(*vt, mi=0)  # roof
+    # glass: each face shrunk toward its centre and nudged outward; side faces get a B-pillar
+    for k, fpts in enumerate(faces):
+        cx = [sum(p[i] for p in fpts) / 4 for i in range(3)]
+        e1 = [fpts[1][i] - fpts[0][i] for i in range(3)]
+        e2 = [fpts[3][i] - fpts[0][i] for i in range(3)]
+        n = cross(e1, e2); nn = norm(n); n = [x / nn for x in n]
+        if n[0] * (cx[0] - (cab0 + cab1) / 2) + n[1] * cx[1] < 0:
+            n = [-x for x in n]
+        lerp = lambda a, b, t: [a[i] + (b[i] - a[i]) * t for i in range(3)]
+        def panel(t0, t1, s=0.1):
+            a = lerp(fpts[0], fpts[1], t0); b = lerp(fpts[0], fpts[1], t1)
+            c = lerp(fpts[3], fpts[2], t1); d = lerp(fpts[3], fpts[2], t0)
+            q = [lerp(p, cx, 0) for p in (a, b, c, d)]
+            # shrink vertically a bit (window frame), push 1 cm out
+            mid = [sum(p[i] for p in q) / 4 for i in range(3)]
+            q = [[mid[i] + (p[i] - mid[i]) * (1 - s) + n[i] * 0.012 for i in range(3)] for p in q]
+            cab.quad(*q, mi=1)
+        side = k in (0, 2)
+        if side:
+            panel(0.04, 0.47); panel(0.53, 0.96)
+        else:
+            panel(0.03, 0.97, 0.08)
+    cab.finish(bevel=0.03, bevel_segments=2)
 
-    wheels = MeshBuilder("Tires", tire)
-    rims = MeshBuilder("Rims", rim)
+    # ---- wheels: tyre + rim with 5 spokes, and dark wheel wells on the body sides
+    wheels = MeshBuilder("Wheels", tire, rim, plastic)
     wb = L * 0.31
     for x in (-wb, wb):
-        for y in (-W / 2 + 0.12, W / 2 - 0.12):
-            wheels.cylinder((x, y, wheel_r), wheel_r, 0.26, seg=14, axis="y")
-            rims.cylinder((x, y + (0.135 if y > 0 else -0.135), wheel_r), wheel_r * 0.6, 0.02, seg=10, axis="y")
-    wheels.finish(); rims.finish()
+        for sgn in (-1, 1):
+            y = sgn * (hw - 0.13)
+            wheels.tube((x, y - 0.12, wheel_r), (x, y + 0.12, wheel_r), wheel_r, wheel_r, seg=18, mi=0)
+            ry = y + sgn * 0.125
+            wheels.tube((x, ry, wheel_r), (x, ry + sgn * 0.01, wheel_r), wheel_r * 0.62, wheel_r * 0.62, seg=14, mi=1)
+            for s in range(5):
+                a = 2 * math.pi * s / 5
+                wheels.tube((x, ry + sgn * 0.012, wheel_r), (x + math.cos(a) * wheel_r * 0.6, ry + sgn * 0.012, wheel_r + math.sin(a) * wheel_r * 0.6), 0.03, 0.022, seg=4, mi=1, caps=False)
+            # wheel well: a dark half-ring just proud of the body side
+            arch = []
+            for s in range(9):
+                a = math.pi * s / 8
+                arch.append((x + math.cos(a) * (wheel_r + 0.07), sgn * (hw + 0.012), wheel_r + math.sin(a) * (wheel_r + 0.07)))
+            for p0, p1 in zip(arch, arch[1:]):
+                wheels.tube(p0, p1, 0.035, 0.035, seg=4, mi=2, caps=False)
+    wheels.finish(smooth=True)
 
-    hl = MeshBuilder("Headlights", head)
-    tl = MeshBuilder("Taillights", tail)
-    for y in (-W / 2 + 0.3, W / 2 - 0.3):
-        hl.box((L / 2 + 0.005, y, z1 - 0.28), (0.02, 0.38, 0.12))
-        tl.box((-L / 2 - 0.005, y, z1 - 0.22), (0.02, 0.4, 0.12))
-    hl.finish(); tl.finish()
+    # ---- trim: bumpers, grille, lights, mirrors, plates
+    trim = MeshBuilder("Trim", plastic, head, tail, plate, paint)
+    trim.box((L / 2 + 0.02, 0, z0 + 0.2), (0.1, W - 0.1, 0.2), mi=0)            # front bumper
+    trim.box((-L / 2 - 0.02, 0, z0 + 0.2), (0.1, W - 0.1, 0.2), mi=0)           # rear bumper
+    trim.box((L / 2 + 0.005, 0, z1 - 0.3), (0.04, W * 0.42, 0.16), mi=0)        # grille
+    for sgn in (-1, 1):
+        trim.box((L / 2 + 0.008, sgn * (hw - 0.3), z1 - 0.26), (0.04, 0.36, 0.11), mi=1)
+        trim.box((-L / 2 - 0.008, sgn * (hw - 0.26), z1 - 0.3), (0.04, 0.38, 0.12), mi=2)
+        trim.box((cab1 - 0.2, sgn * (hw + 0.03), z1 + 0.07), (0.14, 0.14, 0.1), mi=4)  # mirror
+    trim.box((L / 2 + 0.07, 0, z0 + 0.22), (0.01, 0.48, 0.13), mi=3)
+    trim.box((-L / 2 - 0.07, 0, z1 - 0.42), (0.01, 0.48, 0.13), mi=3)
+    trim.finish(bevel=0.015, bevel_segments=1)
     export(os.path.join(OUT, f"car_{kind}.glb"))
+
+
+# ---------------------------------------------------------------- trees
+def build_tree(kind):
+    """Street tree about 10 m tall (scaled per tree by trunk diameter in the app)."""
+    reset()
+    bark = mat("Bark", (0.16, 0.13, 0.11), 0.95)
+    leaves = mat("Leaves", (0.11, 0.2, 0.07), 0.8)
+    t = MeshBuilder("Tree", bark, leaves)
+    rnd = random.Random(7)
+
+    def branch(p, direction, length, radius, depth):
+        end = [p[i] + direction[i] * length for i in range(3)]
+        t.tube(p, end, radius, radius * 0.68, seg=6 if depth < 2 else 4, mi=0, caps=False)
+        if depth >= (4 if kind == "bare" else 3):
+            if kind == "leafy":
+                t.blob(end, 1.5 + rnd.random() * 0.8, squash=0.8, mi=1, seed=rnd.randint(0, 9999), subdiv=1)
+            return
+        kids = 3 if depth < 3 else 2
+        for k in range(kids):
+            yaw = rnd.uniform(0, 2 * math.pi) if depth else 2 * math.pi * k / kids + rnd.uniform(-0.3, 0.3)
+            tilt = rnd.uniform(0.6, 1.05)
+            dx, dy, dz = direction
+            nd = [dx * 0.5 + math.cos(yaw) * math.sin(tilt), dy * 0.5 + math.sin(yaw) * math.sin(tilt), dz * 0.6 + math.cos(tilt)]
+            nn = norm(nd)
+            branch(end, [x / nn for x in nd], length * rnd.uniform(0.62, 0.78), radius * 0.62, depth + 1)
+
+    t.tube((0, 0, 0), (0, 0, 3.2), 0.2, 0.16, seg=8, mi=0)
+    branch((0, 0, 3.2), (0, 0, 1), 2.4, 0.16, 0)
+    t.finish(smooth=True)
+    export(os.path.join(OUT, f"tree_{kind}.glb"))
 
 
 if __name__ == "__main__":
@@ -333,3 +425,5 @@ if __name__ == "__main__":
     if not argv:
         build_car("sedan")
         build_car("suv")
+        build_tree("bare")
+        build_tree("leafy")
