@@ -32,24 +32,28 @@ export function deviceId() {
   return id;
 }
 
-/** The crew code: from an invite link (?crew=abc123), else remembered, else a new crew. */
+/** The crew code: from an invite link (?crew=abc123), else one the user joined, else the shared crew. */
+// Everyone shares one crew unless they deliberately join another (invite link or code).
+// Phones that got a random code from older versions are moved onto the shared crew.
+export const DEFAULT_CREW = 'thespot';
 export function crewCode() {
   const url = new URL(location.href);
   const fromUrl = (url.searchParams.get('crew') || '').toLowerCase();
   if (/^[a-z0-9]{4,16}$/.test(fromUrl)) {
-    localStorage.setItem('spot-crew', fromUrl);
+    setCrew(fromUrl);
     url.searchParams.delete('crew');
     history.replaceState(null, '', url.pathname + url.search + url.hash);
-    return { code: fromUrl, joined: true };
+    return { code: fromUrl, joined: fromUrl !== DEFAULT_CREW };
   }
-  let code = localStorage.getItem('spot-crew');
-  if (!code) {
-    code = randomId(6);
-    localStorage.setItem('spot-crew', code);
-  }
-  return { code, joined: false };
+  const code = localStorage.getItem('spot-crew-chosen') && localStorage.getItem('spot-crew');
+  if (code) return { code, joined: false };
+  localStorage.setItem('spot-crew', DEFAULT_CREW);
+  return { code: DEFAULT_CREW, joined: false };
 }
-export const setCrew = (code) => localStorage.setItem('spot-crew', code);
+export const setCrew = (code) => {
+  localStorage.setItem('spot-crew', code);
+  localStorage.setItem('spot-crew-chosen', '1');
+};
 export const newId = () => Date.now().toString(36) + randomId(4);
 
 const EMPTY = () => ({ claims: {}, votes: {}, pings: {}, notes: {}, runs: {} });
