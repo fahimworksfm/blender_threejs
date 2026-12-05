@@ -2,7 +2,9 @@
 vertices, so it can't be simplified): weld it, smooth-shade it with sharp edges kept, and
 decimate it to a phone-friendly triangle count. scripts/build-cars.mjs does the rest.
 
-    python blender/prep_car.py <in.glb> <out.glb> <ratio>
+    python blender/prep_car.py <in.glb> <out.glb> <ratio> [gentle-material-words]
+    (parts whose material name contains one of the comma-separated words, e.g. "tire,rim",
+    are only reduced to 3x the ratio: round things show their facets first)
     (or: blender -b -P blender/prep_car.py -- <in.glb> <out.glb> <ratio>)
 """
 import sys, math
@@ -10,6 +12,7 @@ import bpy, bmesh
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 src, dst, ratio = argv[0], argv[1], float(argv[2])
+gentle = [w for w in (argv[3] if len(argv) > 3 else '').split(',') if w]
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=src)
@@ -33,7 +36,8 @@ for o in meshes:
     me.set_sharp_from_angle(angle=math.radians(40))
     if len(me.polygons) > 200:
         mod = o.modifiers.new('dec', 'DECIMATE')
-        mod.ratio = ratio
+        names = ' '.join(m.name.lower() for m in me.materials if m)
+        mod.ratio = min(1.0, ratio * 3) if any(w in names for w in gentle) else ratio
         mod.use_collapse_triangulate = True
         bpy.context.view_layer.objects.active = o
         bpy.ops.object.modifier_apply(modifier=mod.name)

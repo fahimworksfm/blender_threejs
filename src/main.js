@@ -1,7 +1,7 @@
 import '@fontsource/barlow-condensed/600.css';
 import '@fontsource/barlow-condensed/700.css';
 import { World, VEHICLES, etaMinutes } from './world.js';
-import { REAL_CARS, crewCar } from './crew-cars.js';
+import { REAL_CARS, crewCar, crewMember } from './crew-cars.js';
 import { SPOTS } from './spots.js';
 import { createStore, deviceId, nightKey, crewCode, setCrew, newId } from './store.js';
 import { TIME_ZONE } from './config.js';
@@ -823,22 +823,32 @@ function onStall(stall) {
   let car = mine?.car || saved.car || 'sedan';
   if (crewCar(f.name.value) && !REAL_CARS[car] && car !== 'bike') car = crewCar(f.name.value);
   renderRides(car, f.name.value);
-  const color = mine?.color || saved.color || COLORS[0];
-  $('swatches').replaceChildren(
-    ...COLORS.map((c) => {
-      const l = el('label', 'swatch');
-      const i = Object.assign(el('input'), { type: 'radio', name: 'color', value: c, checked: c === color });
-      const s = el('span');
-      s.style.background = c;
-      l.title = c;
-      l.append(i, s);
-      return l;
-    }),
-  );
+  delete f.dataset.pickedColor;
+  // a crew member's car comes in its real paint unless they already picked one tonight
+  renderSwatches(mine?.color || crewMember(f.name.value)?.color || saved.color || COLORS[0], f.name.value);
   if (mine?.eta) $('eta').value = mine.eta;
   else if (saved.eta && [...$('eta').options].some((o) => o.value === saved.eta)) $('eta').value = saved.eta;
   $('park-error').hidden = true;
   $('park').showModal();
+}
+
+/** paint swatches; a crew member's real paint comes first, named */
+function renderSwatches(color, name) {
+  const own = crewMember(name);
+  const list = [...(own ? [own.color] : []), ...COLORS.filter((c) => c !== own?.color)];
+  if (!list.includes(color)) list.unshift(color);
+  $('swatches').replaceChildren(
+    ...list.map((c) => {
+      const l = el('label', 'swatch' + (c === own?.color ? ' swatch-own' : ''));
+      const i = Object.assign(el('input'), { type: 'radio', name: 'color', value: c, checked: c === color });
+      const s = el('span');
+      s.style.background = c;
+      l.title = c === own?.color ? `${own.paint} (your car)` : c;
+      l.append(i, s);
+      if (c === own?.color) l.append(el('em', null, own.paint));
+      return l;
+    }),
+  );
 }
 
 /** ride choices; a crew member's own car comes first (crew-cars.js) */
@@ -854,11 +864,14 @@ function renderRides(car, name) {
     }),
   );
 }
+$('swatches').addEventListener('change', () => ($('park-form').dataset.pickedColor = '1'));
 $('park-form').name.addEventListener('input', (ev) => {
   const f = $('park-form');
   const was = f.car.value, own = crewCar(ev.target.value);
-  // typing your name picks your car; a generic choice stays as it was
+  // typing your name picks your car and its paint; a generic choice stays as it was
   renderRides(own && !REAL_CARS[was] && was !== 'bike' ? own : was, ev.target.value);
+  const m = crewMember(ev.target.value);
+  renderSwatches(m && !f.dataset.pickedColor ? m.color : f.color.value, ev.target.value);
 });
 
 $('park').addEventListener('close', async () => {

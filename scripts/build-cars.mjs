@@ -3,7 +3,7 @@
 // "Paint" (recoloured in the app), geometry simplified and meshopt-compressed, textures WebP.
 //
 // First run blender/prep_car.py on each download (weld, smooth, decimate) to get *_prep.glb:
-// accord 0.25, mazda3 0.16, rav4 0.5 (the others are used as downloaded).
+// accord 0.25, mazda3 0.16, rav4 0.5, civic 0.075 "tire,rim" (the others are used as downloaded).
 //
 //   node scripts/build-cars.mjs <folder with the raw .glb downloads> [only-this-id]
 //
@@ -24,6 +24,26 @@ export const CARS = {
   grandhighlander: { src: 'highlander.glb', name: 'Toyota Grand Highlander', L: 5.116, W: 1.989, H: 1.806, paint: ['Paint_Color'], front: '+z', ratio: 0.35, keepPaint: true, stretch: 0.10, plateH: [0.6, 0.9], plateBack: [0.72, 0.18] },
   mazda3:     { src: 'mazda3_prep.glb',     name: '2020 Mazda 3 sedan',        L: 4.662, W: 1.797, H: 1.445, paint: ['M_2020_Mazda_3_Sedan_Machine_Gray_Metallic'], plate: 'Philippine_License_Plate_Recovered', front: '+z', ratio: 1 },
   rav4:       { src: 'rav4_prep.glb',       name: '2021 Toyota RAV4',          L: 4.600, W: 1.855, H: 1.685, paint: ['Silver_Sky_Metallic'], plate: 'Philippine_License_Plate_Recovered', front: '+z', ratio: 1 },
+  civic:      { src: 'civic_prep.glb',      name: '2022 Honda Civic sedan',    L: 4.674, W: 1.802, H: 1.415, up: 'z', front: '+z', ratio: 1,
+    // this model's materials are all plain grey: give each part its real finish
+    mats: {
+      carpaint: { name: 'Paint' },
+      chrome: { color: [0.75, 0.76, 0.78], metal: 1, rough: 0.12 },
+      mirror: { color: [0.8, 0.8, 0.8], metal: 1, rough: 0.04 },
+      black: { color: [0.025, 0.025, 0.028], rough: 0.55 },
+      material: { color: [0.03, 0.03, 0.035], rough: 0.7 },
+      interior: { color: [0.04, 0.04, 0.045], rough: 0.85 },
+      tire: { color: [0.025, 0.025, 0.025], rough: 0.88 },
+      rim_second: { color: [0.55, 0.56, 0.58], metal: 1, rough: 0.28 },
+      brakedisk: { color: [0.35, 0.35, 0.36], metal: 0.9, rough: 0.45 },
+      windowglass: { color: [0.02, 0.025, 0.03], alpha: 0.6, rough: 0.03 },
+      darkglass: { color: [0.01, 0.01, 0.012], alpha: 0.85, rough: 0.05 },
+      clearglass: { color: [0.85, 0.87, 0.9], alpha: 0.22, rough: 0.03 },
+      redglass: { color: [0.55, 0.02, 0.02], alpha: 0.8, rough: 0.08 },
+      orangeglass: { color: [0.9, 0.38, 0.03], alpha: 0.8, rough: 0.08 },
+      LicPlate_white: { name: 'Plate' },
+    },
+    drop: ['LicPlate_black', 'LicPlate_blue', 'LicPlate_yellow'], plateH: [null, 0.74] },
   accord:     { src: 'accord_prep.glb',     name: '2018 Honda Accord',         L: 4.882, W: 1.862, H: 1.450, tint: ['material_0'], front: '+x', ratio: 1, plateH: [0.42, 0.77], lamps: { front: [[2.33, 0.72, 0.64], [2.33, 0.72, -0.64]], rear: [[-2.4, 0.86, 0.6], [-2.4, 0.86, -0.6]] } },
 };
 
@@ -67,6 +87,7 @@ async function build(id, cfg, rawDir, outDir) {
   // 2. front to +X, then real size: uniform scale from the length (before any stretch), ground at 0
   const meshes = root.listMeshes();
   const apply = (M) => meshes.forEach((m) => transformMesh(m, M));
+  if (cfg.up === 'z') apply([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]); // (x, y, z) -> (x, z, -y)
   apply(FRONT[cfg.front]);
   let b = getBounds(scene);
   const len0 = b.max[0] - b.min[0];
@@ -94,6 +115,18 @@ async function build(id, cfg, rawDir, outDir) {
   // 4. materials: paint, plate, tint; drop invisible junk
   for (const mat of root.listMaterials()) {
     const n = mat.getName();
+    if (cfg.drop?.includes(n)) {
+      for (const p of root.listMeshes().flatMap((m) => m.listPrimitives())) if (p.getMaterial() === mat) p.dispose();
+      continue;
+    }
+    const preset = cfg.mats?.[n];
+    if (preset) {
+      if (preset.color) mat.setBaseColorFactor([...preset.color, preset.alpha ?? 1]);
+      if (preset.metal != null) mat.setMetallicFactor(preset.metal);
+      if (preset.rough != null) mat.setRoughnessFactor(preset.rough);
+      if (preset.alpha != null) mat.setAlphaMode('BLEND');
+      if (preset.name) { mat.setName(preset.name); continue; }
+    }
     if (cfg.paint?.includes(n)) mat.setName('Paint');
     else if (n === cfg.plate) mat.setName('Plate');
     else if (cfg.tint?.includes(n)) mat.setExtras({ tint: true });
@@ -152,6 +185,7 @@ async function build(id, cfg, rawDir, outDir) {
   const plates = [];
   for (const [i, side] of (cfg.plateH ? [[0, 'front'], [1, 'rear']] : [])) {
     const h = cfg.plateH[i];
+    if (h == null) continue; // the model has its own plate there
     let x = side === 'front' ? -Infinity : Infinity;
     for (const m of root.listMeshes()) for (const p of m.listPrimitives()) {
       const a = p.getAttribute('POSITION'), v = [0, 0, 0];

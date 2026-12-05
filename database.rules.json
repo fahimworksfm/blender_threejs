@@ -13,7 +13,7 @@
                 "lot": { ".validate": "newData.val() === 'big' || newData.val() === 'starbucks'" },
                 "stall": { ".validate": "newData.isString() && newData.val().length <= 20" },
                 "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 24" },
-                "car": { ".validate": "newData.isString() && newData.val().matches(/^(sedan|suv|coupe|pickup|bike|telluride|cx9|cx5|grandhighlander|mazda3|rav4|accord)$/)" },
+                "car": { ".validate": "newData.isString() && newData.val().matches(/^(sedan|suv|coupe|pickup|bike|telluride|cx9|cx5|grandhighlander|mazda3|rav4|civic|accord)$/)" },
                 "color": { ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-f]{6}$/)" },
                 "plate": { ".validate": "newData.isString() && newData.val().length <= 8" },
                 "eta": { ".validate": "newData.isString() && newData.val().length <= 12" },
