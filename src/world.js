@@ -11,9 +11,11 @@ import { sunPosition, nightFactor } from './sun.js';
 import { Atmosphere, buildLightMap, buildOpenMap, patchMaterial, moonPosition, dirFromAltAz, contactShadowTexture } from './look.js';
 import { Precipitation, Traffic, Planes, Skyline, Puffs, headlightBeam, glowTexture } from './fx.js';
 import { openState } from './hours.js';
+import { REAL_CARS, modelFor } from './crew-cars.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 const BASE = import.meta.env.BASE_URL;
-const loader = new GLTFLoader();
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const load = (url) => new Promise((res, rej) => loader.load(url, res, undefined, rej));
 const texLoader = new THREE.TextureLoader();
 const loadTex = (url) => new Promise((res, rej) => texLoader.load(url, res, undefined, rej));
@@ -169,10 +171,26 @@ export class World {
     for (const tpl of Object.values(this.carTemplates)) this.prepareCar(tpl);
   }
 
+  /** one of the crew's real cars, loaded the first time someone with it shows up */
+  realTemplate(id) {
+    if (this.carTemplates[id]) return this.carTemplates[id];
+    this.realLoading ??= new Map();
+    if (!this.realLoading.has(id)) {
+      this.realLoading.set(id, load(`${BASE}models/real_${id}.glb`).then((gl) => {
+        gl.scene.userData = { ...gl.scene.userData, ...(gl.scene.children[0]?.userData || {}) };
+        this.prepareCar(gl.scene);
+        this.carTemplates[id] = gl.scene;
+        if (this.claims) this.setClaims(this.claims, this.myId, { animate: false });
+      }).catch((e) => console.warn('car model', id, e)));
+    }
+    return null;
+  }
+
   /** realistic car materials: clear-coated paint, reflective glass; lamp-lit at night */
   prepareCar(tpl) {
     tpl.updateMatrixWorld(true);
     const plates = [];
+    const real = !!tpl.userData.model; // one of the crew's real cars (see crew-cars.js)
     tpl.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = o.receiveShadow = true;
@@ -186,6 +204,18 @@ export class World {
         nm = new THREE.MeshStandardMaterial({ name: 'Rim', color: 0xb9bcc2, metalness: 1, roughness: 0.22 });
       } else if (m.name === 'Headlight' || m.name === 'Taillight') {
         m.emissiveIntensity = 0; // parked: lights off
+      } else if (real && m.normalMap) {
+        // no tangents in these files: three.js derives them from UV slopes, and the atlas has
+        // degenerate UV triangles that come out NaN (which bloom then spreads over the screen)
+        m.normalMap = null;
+        m.needsUpdate = true;
+      }
+      // chrome trim on the real cars: mirror-like metal reflects the whole glowing night sky
+      // and blooms; real chrome at night mostly shows dark sky with a few bright lamps
+      if (real && nm === m && m.metalness > 0.5) m.envMapIntensity = 0.45;
+      if (m.userData?.tint) {
+        // paint baked into a photo texture: recoloured per car in addCar
+        m.userData.tintSource = m.map;
       } else if (m.name === 'Plate') {
         // where the plates are, so each car can get its own lettering
         const p = o.geometry.attributes.position, v = new THREE.Vector3();
@@ -194,11 +224,31 @@ export class World {
           v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
           groups[v.x > 0 ? 'front' : 'rear'].expandByPoint(v);
         }
-        for (const [side, box] of Object.entries(groups)) if (!box.isEmpty()) plates.push({ side, box });
+        for (const [side, box] of Object.entries(groups)) {
+          if (box.isEmpty()) continue;
+          // a real car's own (foreign) plate: hidden, a New York one goes in its place
+          if (real) plates.push({ side, box: nyPlateBox(side === 'front' ? box.max.x : box.min.x, box.getCenter(v).y, side === 'front') });
+          else plates.push({ side, box });
+        }
+        if (real) o.visible = false;
       }
       if (nm !== m) o.material = nm;
       patchMaterial(o.material, this.U, 'object');
     });
+    // plate spots measured on the model (bumper / tailgate), with a dark holder over its own plate
+    for (const p of tpl.userData.plates || []) {
+      if (!p.side) continue;
+      const front = p.side === 'front';
+      plates.push({ side: p.side, box: nyPlateBox(p.x, p.y, front) });
+      if (p.back) {
+        const h = new THREE.Mesh(new THREE.PlaneGeometry(p.back[0], p.back[1]), new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.7 }));
+        h.rotation.y = front ? Math.PI / 2 : -Math.PI / 2;
+        h.position.set(p.x + (front ? 0.002 : -0.002), p.y, 0);
+        patchMaterial(h.material, this.U, 'object');
+        tpl.add(h);
+      }
+    }
+    if (real) tpl.userData.lampSpots = tpl.userData.lamps;
     tpl.userData.plates = plates;
     tpl.userData.size = new THREE.Box3().setFromObject(tpl).getSize(new THREE.Vector3());
   }
@@ -510,7 +560,9 @@ export class World {
       const idx = this.stallIndex.get(c.stall);
       if (idx === undefined) continue;
       keep.add(c.stall);
-      const sig = `${who}|${c.car}|${c.color}|${c.name}|${c.plate}`;
+      const model = modelFor(c);
+      const ready = !REAL_CARS[model] || !!this.realTemplate(model);
+      const sig = `${who}|${model}|${ready}|${c.color}|${c.name}|${c.plate}`;
       let e = this.cars.get(c.stall);
       if (e && e.sig !== sig) { this.removeCar(c.stall); e = null; }
       const wasHere = e ? isHere(e.claim) : null;
@@ -546,7 +598,8 @@ export class World {
 
   addCar(c, who, mine, sig) {
     const s = this.data.stalls[this.stallIndex.get(c.stall)];
-    const tpl = this.carTemplates[c.car] || this.carTemplates.sedan;
+    const model = modelFor(c);
+    const tpl = (REAL_CARS[model] ? this.carTemplates[model] : null) || this.carTemplates[REAL_CARS[model]?.base || model] || this.carTemplates.sedan;
     const group = new THREE.Group();
     group.position.copy(V(s.c[0], s.c[1], 0));
     group.rotation.y = s.a;
@@ -557,6 +610,13 @@ export class World {
     real.traverse((o) => {
       if (!o.isMesh) return;
       const n = o.material.name;
+      const tintSrc = o.material.userData?.tintSource;
+      if (tintSrc?.isTexture) {
+        o.material = o.material.clone();
+        o.material.userData = {};
+        o.material.map = tintTexture(tintSrc, c.color || '#e8e8e8');
+        patchMaterial(o.material, this.U, 'object');
+      }
       if (n === 'Paint' || n === 'Headlight' || n === 'Taillight') {
         o.material = o.material.clone();
         if (n === 'Paint') o.material.color.set(c.color || '#888888');
@@ -564,6 +624,15 @@ export class World {
         patchMaterial(o.material, this.U, 'object');
       }
     });
+    // real cars: glows where their head- and taillights are
+    for (const [k, list] of Object.entries(tpl.userData.lampSpots || {})) {
+      for (const p of list) {
+        const gl = lampGlow(k === 'front' ? 0xfff4e0 : 0xff2a14, k === 'front' ? 0.42 : 0.34);
+        gl.sprite.position.set(p[0] + (k === 'front' ? 0.03 : -0.03), p[1], p[2]);
+        real.add(gl.sprite);
+        lights.push(gl);
+      }
+    }
     const plateText = (c.plate || initials(c.name)).toUpperCase().slice(0, 8);
     const plateTex = this.makePlate(plateText);
     for (const { side, box } of tpl.userData.plates || []) {
@@ -1181,6 +1250,56 @@ function centroid(poly) {
   let x = 0, y = 0;
   for (const p of poly) { x += p[0]; y += p[1]; }
   return [x / poly.length, y / poly.length];
+}
+
+/** a 12 x 6 inch New York plate standing on the bumper at (x, y), as the box the plate code expects */
+function nyPlateBox(x, y, front) {
+  const d = front ? -0.002 : 0.002;
+  return new THREE.Box3(new THREE.Vector3(Math.min(x, x + d), y - 0.076, -0.1525), new THREE.Vector3(Math.max(x, x + d), y + 0.076, 0.1525));
+}
+
+/** recolour a car whose paint is baked into its photo texture: only the bright, grey body pixels */
+const tintCache = new Map();
+function tintTexture(src, hex) {
+  const key = src.uuid + hex;
+  if (tintCache.has(key)) return tintCache.get(key);
+  const img = src.image;
+  const c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height), px = d.data;
+  const col = new THREE.Color(hex);
+  const [tr, tg, tb] = [col.r, col.g, col.b].map((v) => Math.pow(v, 1 / 2.2) * 255);
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i], gg = px[i + 1], b = px[i + 2];
+    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    const lum = (r + gg + b) / 765, sat = mx ? (mx - mn) / mx : 0;
+    // body paint: light and colourless (chrome is too, a little: it picks up a hint of the colour)
+    const k = THREE.MathUtils.smoothstep(lum, 0.45, 0.62) * (1 - THREE.MathUtils.smoothstep(sat, 0.06, 0.16));
+    if (k <= 0) continue;
+    const shade = Math.min(1.15, lum / 0.86);
+    px[i] = r + (tr * shade - r) * k;
+    px[i + 1] = gg + (tg * shade - gg) * k;
+    px[i + 2] = b + (tb * shade - b) * k;
+  }
+  g.putImageData(d, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = src.flipY;
+  t.anisotropy = 4;
+  tintCache.set(key, t);
+  return t;
+}
+
+/** headlight / taillight glow for the real cars (their lamps are part of a texture) */
+function lampGlow(color, size) {
+  const m = new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+  const s = new THREE.Sprite(m);
+  s.scale.setScalar(size);
+  s.visible = false;
+  // looks like a material to the code that blinks lights
+  return { sprite: s, set emissiveIntensity(v) { s.visible = v > 0; m.opacity = Math.min(1, v / 3); } };
 }
 
 function initials(name = '') {

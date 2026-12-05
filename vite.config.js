@@ -29,6 +29,8 @@ function serviceWorker() {
         // aerial photos: only the 2k copy is precached (phones use it, and it's the offline
         // fallback); desktops fetch the 4k one on demand and the worker caches it then
         if (/^textures\/.*(-4k\.jpg|\.json)$/.test(name)) continue;
+        // the crew's real cars (1-2.5 MB each) load when someone with one parks; cached then
+        if (/^models\/(real_|CREDITS)/.test(name)) continue;
         files.push(name);
         hash.update(name).update(readFileSync(p));
       }

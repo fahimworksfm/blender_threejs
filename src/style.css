@@ -190,6 +190,8 @@ dialog input:focus, dialog select:focus { outline: 2px solid var(--accent); outl
 .seg input, .swatch input { position: absolute; opacity: 0; pointer-events: none; }
 .seg span { display: inline-block; padding: 8px 16px; border-radius: 99px; border: 1px solid #2b2d36; color: var(--text); font-size: 14px; cursor: pointer; }
 .seg input:checked + span { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 700; }
+.seg-real span { border-color: var(--accent); color: var(--accent); }
+.seg-real input:checked + span { color: #111; }
 .seg input:focus-visible + span, .swatch input:focus-visible + span { outline: 2px solid #fff; }
 .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
 .swatch span { display: block; width: 32px; height: 32px; border-radius: 9px; border: 2px solid rgba(255, 255, 255, 0.2); cursor: pointer; }
@@ -345,3 +347,4 @@ body.photo .top, body.photo .sheet, body.photo .me, body.photo .panel, body.phot
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+.credit a, .credit-in a { color: inherit; pointer-events: auto; }

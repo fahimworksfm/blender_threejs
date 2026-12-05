@@ -13,6 +13,7 @@ Static site (Vite + Three.js) that runs free on GitHub Pages. The scenes are mod
 
 - **Crews.** Each friend group gets its own code; share the invite link (**Crew → Share invite link**) and only people with it see your cars.
 - **Park, then head out.** Pick a stall and a ride (sedan, SUV, coupe, pickup or bike, with your own colour and plate). Cars still on the way show as a see-through hologram with an ETA. Tap **I'm heading out** and **I'm here**, or switch on auto check-in, which uses your location only while you're on the way (never stored). When someone arrives, their car drives in off the street with headlights on.
+- **Your actual car.** When one of the crew types their name, their real car parks: Fahim's Kia Telluride, Roni's Mazda CX-9, Mishu's, Robin's and Navid's Mazda CX-5s, Rafi's Toyota Grand Highlander, Apurbo's Mazda 3, Sumit's Toyota RAV4 and Moral's Honda Accord. These are detailed models at the cars' real size, in the colour you pick, with your plate. The list lives in [`src/crew-cars.js`](src/crew-cars.js).
 - **Vote** on tonight's lot; the big *N out tonight* card follows the crew.
 - **Honk or flash** a friend's car: their phone beeps and their lights blink for everyone.
 - **Notes on the map.** Long-press anywhere ("food truck here"); notes vanish after an hour.
@@ -112,6 +113,15 @@ npm run fetch-data                 # re-download lots, buildings, streets, trees
 blender -b -P blender/build_scene.py   # rebuild the GLBs, and paint the parked cars out of the aerial photo → public/textures/
 #   or without the Blender app:  pip install bpy && python blender/build_scene.py
 ```
+
+**The crew's cars** come from CC BY models on Sketchfab (credits in [`public/models/CREDITS.md`](public/models/CREDITS.md)). Download the GLBs listed there into a folder, then:
+
+```bash
+python blender/prep_car.py <dir>/accord.glb <dir>/accord_prep.glb 0.25   # also mazda3 0.16, rav4 0.5
+node scripts/build-cars.mjs <dir>        # → public/models/real_*.glb: real size, front +X, ~80k triangles, meshopt + WebP
+```
+
+To add someone, add their name to `CREW_CARS` in `src/crew-cars.js`; for a new model add it to `CARS` in `scripts/build-cars.mjs`, `REAL_CARS` in `src/crew-cars.js` and the `car` pattern in `database.rules.json`.
 
 Re-running keeps stall ids stable as long as the aisles don't change, so tonight's claims stay put. If you open the GLBs in Blender to hand-tune them (trees, a Starbucks awning, the actual cars), keep the material names. The app looks for `Aerial` and `Roof` (get the photo), `Building` (brick, windows), `LampGlow` (night lights), `Paint` and `Glass` (cars), `Bark` and `Leaves` (trees).
 

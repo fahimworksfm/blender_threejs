@@ -1,0 +1,10 @@
+# 3D car credits
+
+The crew's real cars are based on these models from Sketchfab, used under their Creative Commons licences. They were resized to the makers' specifications, simplified, compressed and fitted with New York plates (`scripts/build-cars.mjs`, `blender/prep_car.py`).
+
+- **Kia Telluride**: ["2022 Kia Telluride SX"](https://sketchfab.com/3d-models/2022-kia-telluride-sx-4e645a401b7d4e0b837c34b63b5dded3) by [mvntyyy](https://sketchfab.com/montgomerygaytor), licensed [CC Attribution](http://creativecommons.org/licenses/by/4.0/). Modified. → `real_telluride.glb`
+- **Mazda CX-5 (also the base of the CX-9, lengthened to its real size)**: ["Mazda CX-5 2020"](https://sketchfab.com/3d-models/mazda-cx-5-2020-ea176c6ebe814be3b06641bf038f8642) by [ItsDiyor](https://sketchfab.com/ItsDiyor), licensed [CC Attribution](http://creativecommons.org/licenses/by/4.0/). Modified. → `real_cx5.glb, real_cx9.glb`
+- **Toyota Highlander (base of the Grand Highlander, scaled to its real size)**: ["Toyota Highlander 2020"](https://sketchfab.com/3d-models/toyota-highlander-2020-ff144d062f244a3ebfae71bc2a41564b) by [ItsDiyor](https://sketchfab.com/ItsDiyor), licensed [CC Attribution](http://creativecommons.org/licenses/by/4.0/). Modified. → `real_grandhighlander.glb`
+- **Mazda 3 sedan**: ["2020 Mazda 3 Sedan"](https://sketchfab.com/3d-models/2020-mazda-3-sedan-7e2ef9be2dd74cf4b980d068d272dfff) by [tonielpro520](https://sketchfab.com/tonielpro520), licensed [CC Attribution](http://creativecommons.org/licenses/by/4.0/). Modified. → `real_mazda3.glb`
+- **Toyota RAV4**: ["2021 Toyota RAV4 Hybrid"](https://sketchfab.com/3d-models/2021-toyota-rav4-hybrid-de74fe4e98004c92b1103947597d1b53) by [tonielpro520](https://sketchfab.com/tonielpro520), licensed [CC Attribution](http://creativecommons.org/licenses/by/4.0/). Modified. → `real_rav4.glb`
+- **Honda Accord**: ["2018 Honda Accord"](https://sketchfab.com/3d-models/2018-honda-accord-54c227442c4b42dfbaa25e474ad9d736) by [roflowhale](https://sketchfab.com/roflowhale), licensed [CC Attribution](http://creativecommons.org/licenses/by/4.0/). Modified. → `real_accord.glb`

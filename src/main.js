@@ -1,6 +1,7 @@
 import '@fontsource/barlow-condensed/600.css';
 import '@fontsource/barlow-condensed/700.css';
 import { World, VEHICLES, etaMinutes } from './world.js';
+import { REAL_CARS, crewCar } from './crew-cars.js';
 import { SPOTS } from './spots.js';
 import { createStore, deviceId, nightKey, crewCode, setCrew, newId } from './store.js';
 import { TIME_ZONE } from './config.js';
@@ -153,8 +154,9 @@ async function showSpot(id, focus, first) {
   renderOverlays();
   world.setTime(previewNight ? tonightAt(23) : liveTime());
   $('loading').hidden = true;
-  $('credit').textContent = `${current.place} · ${current.address} · ${current.stalls.length} stalls · ${current.attribution}`;
-  $('credit-in').textContent = `${current.place}, ${current.address} · ${current.attribution}`;
+  const cars = Object.assign(el('a', null, '3D cars: Sketchfab artists (CC BY)'), { href: `${BASE}models/CREDITS.md`, target: '_blank', rel: 'noopener' });
+  $('credit').replaceChildren(`${current.place} · ${current.address} · ${current.stalls.length} stalls · ${current.attribution} · `, cars);
+  $('credit-in').replaceChildren(`${current.place}, ${current.address} · ${current.attribution} · `, cars.cloneNode(true));
   renderTabs();
   renderMe();
   if (focus) setTimeout(() => world.focusStall(focus), 1450);
@@ -818,14 +820,9 @@ function onStall(stall) {
   f.name.value = mine?.name || saved.name || '';
   f.note.value = mine?.note || '';
   f.plate.value = mine?.plate || saved.plate || '';
-  const car = mine?.car || saved.car || 'sedan';
-  $('rides').replaceChildren(
-    ...VEHICLES.map((v) => {
-      const l = el('label', 'seg');
-      l.append(Object.assign(el('input'), { type: 'radio', name: 'car', value: v, checked: v === car }), el('span', null, RIDE_NAMES[v]));
-      return l;
-    }),
-  );
+  let car = mine?.car || saved.car || 'sedan';
+  if (crewCar(f.name.value) && !REAL_CARS[car] && car !== 'bike') car = crewCar(f.name.value);
+  renderRides(car, f.name.value);
   const color = mine?.color || saved.color || COLORS[0];
   $('swatches').replaceChildren(
     ...COLORS.map((c) => {
@@ -843,6 +840,26 @@ function onStall(stall) {
   $('park-error').hidden = true;
   $('park').showModal();
 }
+
+/** ride choices; a crew member's own car comes first (crew-cars.js) */
+function renderRides(car, name) {
+  const own = crewCar(name);
+  const list = [...(own ? [own] : []), ...VEHICLES];
+  if (REAL_CARS[car] && car !== own) car = own || REAL_CARS[car].base;
+  $('rides').replaceChildren(
+    ...list.map((v) => {
+      const l = el('label', 'seg' + (REAL_CARS[v] ? ' seg-real' : ''));
+      l.append(Object.assign(el('input'), { type: 'radio', name: 'car', value: v, checked: v === car }), el('span', null, REAL_CARS[v]?.label || RIDE_NAMES[v]));
+      return l;
+    }),
+  );
+}
+$('park-form').name.addEventListener('input', (ev) => {
+  const f = $('park-form');
+  const was = f.car.value, own = crewCar(ev.target.value);
+  // typing your name picks your car; a generic choice stays as it was
+  renderRides(own && !REAL_CARS[was] && was !== 'bike' ? own : was, ev.target.value);
+});
 
 $('park').addEventListener('close', async () => {
   const dlg = $('park');

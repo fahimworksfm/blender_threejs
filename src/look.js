@@ -321,7 +321,8 @@ export function patchMaterial(mat, U, kind) {
           roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.5, uWet);`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           { float up = 0.45 + 0.55 * clamp(normalize(vWNrm).y, 0.0, 1.0);
-            totalEmissiveRadiance += diffuseColor.rgb * lampLight(vWPos) * up; }`);
+            // metal has no diffuse: lamp light on chrome shows up as reflections, not a glow
+            totalEmissiveRadiance += diffuseColor.rgb * lampLight(vWPos) * up * (1.0 - 0.85 * metalnessFactor); }`);
     }
     sh.fragmentShader = frag;
   };
