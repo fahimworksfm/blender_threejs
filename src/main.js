@@ -3,7 +3,7 @@ import '@fontsource/barlow-condensed/700.css';
 import { World, VEHICLES, etaMinutes } from './world.js';
 import { REAL_CARS, crewCar, crewMember } from './crew-cars.js';
 import { SPOTS } from './spots.js';
-import { createStore, deviceId, nightKey, crewCode, setCrew, newId } from './store.js';
+import { createStore, deviceId, nightKey, newId, SPOT } from './store.js';
 import { TIME_ZONE } from './config.js';
 import { setupPwa } from './pwa.js';
 import { fetchWeather } from './fx.js';
@@ -23,8 +23,7 @@ const button = (cls, text, onclick) => Object.assign(el('button', cls, text), { 
 const COLORS = ['#e8e8e8', '#1b1b1d', '#8a8f96', '#c0392b', '#1f5fbf', '#1d7a4a', '#f2b632', '#6a3fb5', '#e67e22', '#7a1f2b'];
 const RIDE_NAMES = { sedan: 'Sedan', suv: 'SUV', coupe: 'Coupe', pickup: 'Pickup', bike: 'Bike' };
 const me = deviceId();
-const crew = crewCode();
-const store = createStore(crew.code);
+const store = createStore(SPOT);
 const world = new World($('world'));
 const sound = new Sound();
 world.sound = sound;
@@ -89,7 +88,7 @@ async function init() {
     const m = $('mode');
     m.textContent = { live: 'Live', local: 'Local mode', offline: 'Reconnecting…', denied: 'No access' }[s] || s;
     m.dataset.state = s;
-    m.title = s === 'local' ? 'Claims stay in this browser. Add a Firebase URL (see README) to share with the crew.' : '';
+    m.title = s === 'local' ? 'Claims stay in this browser. Add a Firebase URL (see README) so everyone sees each other.' : '';
   });
 
   await world.loadCars();
@@ -111,7 +110,6 @@ async function init() {
     sessionStorage.setItem('spot-intro', '1');
     world.intro();
   }
-  if (crew.joined) toast(`You joined crew ${crew.code}`, { ms: 3500 });
   if (!fromHash && !mine) $('welcome').hidden = false;
   window.addEventListener('hashchange', () => {
     const id = location.hash.slice(1);
@@ -653,21 +651,14 @@ function dropNote(p) {
 // ------------------------------------------------------------------ the menu
 function openMenu() {
   const d = $('menu');
-  // crew
-  $('crew-code').textContent = crew.code;
+  // share
   $('btn-invite').onclick = async () => {
-    const url = `${location.origin}${location.pathname}?crew=${crew.code}`;
-    const data = { title: 'The Spot', text: 'Join our crew on The Spot: see who’s out tonight and grab a stall.', url };
+    const url = `${location.origin}${location.pathname}`;
+    const data = { title: 'The Spot', text: 'See who’s out tonight and grab a stall.', url };
     try {
       if (navigator.share) await navigator.share(data);
-      else { await navigator.clipboard.writeText(url); toast('Invite link copied'); }
+      else { await navigator.clipboard.writeText(url); toast('Link copied'); }
     } catch {}
-  };
-  $('btn-join').onclick = () => {
-    const code = $('join-code').value.trim().toLowerCase();
-    if (!/^[a-z0-9]{4,16}$/.test(code)) return toast('Crew codes are 4–16 letters and numbers');
-    setCrew(code);
-    location.reload();
   };
   // tonight
   $('btn-replay').onclick = () => { d.close(); startReplay(); };

@@ -230,8 +230,6 @@ dialog .x { position: absolute; right: -6px; top: -6px; width: 36px; height: 36p
 .menu-dlg section:first-of-type { border-top: 0; padding-top: 0; }
 .menu-dlg h2 { font-size: 20px; margin-bottom: 6px; }
 .code { font-family: var(--sign); font-size: 18px; letter-spacing: 0.12em; color: var(--accent); }
-.join { margin-top: 10px; }
-.join input { flex: 1; min-width: 0; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .tile { text-align: left; background: #0d0e12; border: 1px solid #2b2d36; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }
 .tile b { font-family: var(--sign); font-size: 17px; letter-spacing: 0.03em; }

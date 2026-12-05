@@ -11,7 +11,7 @@ Static site (Vite + Three.js) that runs free on GitHub Pages. The scenes are mod
 
 ## What you can do
 
-- **Crews.** Each friend group gets its own code; share the invite link (**Crew → Share invite link**) and only people with it see your cars.
+- **One shared spot.** No crews or codes: everyone with the link sees who parks and who leaves (**Menu → Share the link**).
 - **Park, then head out.** Pick a stall and a ride (sedan, SUV, coupe, pickup or bike, with your own colour and plate). Cars still on the way show as a see-through hologram with an ETA. Tap **I'm heading out** and **I'm here**, or switch on auto check-in, which uses your location only while you're on the way (never stored). When someone arrives, their car drives in off the street with headlights on.
 - **Your actual car.** When one of the crew types their name, their real car parks: Fahim's Kia Telluride, Roni's Mazda CX-9, Mishu's, Robin's and Navid's Mazda CX-5s, Rafi's Toyota Grand Highlander, Apurbo's Mazda 3, Sumit's Toyota RAV4 and Moral's Honda Civic. These are detailed models at the cars' real size, in each car's real paint (Fahim's midnight blue, Navid's red, Moral's silver…), with your plate. You can still pick another colour for the night. The list lives in [`src/crew-cars.js`](src/crew-cars.js).
 - **Vote** on tonight's lot; the big *N out tonight* card follows the crew.
@@ -92,12 +92,12 @@ Out of the box the site runs in **local mode**: claims only live in your browser
 
 1. Go to <https://console.firebase.google.com>, create a project (Analytics not needed).
 2. **Build → Realtime Database → Create database**, pick **us-central1**, and start in **locked mode**.
-3. In the **Rules** tab, paste the contents of [`database.rules.json`](database.rules.json) and publish. (If you set this up before crews existed, paste the rules again: data now lives under `crews/<code>/nights/<date>`.)
+3. In the **Rules** tab, paste the contents of [`database.rules.json`](database.rules.json) and publish.
 4. Copy the database URL (looks like `https://the-spot-xxxxx-default-rtdb.firebaseio.com`).
 5. In this GitHub repo: **Settings → Secrets and variables → Actions → Variables → New repository variable**: name `FIREBASE_DB_URL`, value = that URL.
 6. Re-run the deploy workflow. The top-right badge switches from *Local mode* to *Live*.
 
-There's no login. Anyone with your crew's invite link can park or move a car, which is the point. The crew code keeps groups apart but isn't a password. The rules only check that each entry looks like a real claim, vote, note or food run.
+There's no login. There are no crews or codes: anyone with the site link sees everyone who parks or leaves, and can park or move a car, which is the point. The rules only check that each entry looks like a real claim, vote, note or food run.
 
 ## Deploy to GitHub Pages
 
